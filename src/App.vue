@@ -5,6 +5,7 @@ import CommandPaletteModal from '@/components/CommandPaletteModal.vue'
 import DiffViewer from '@/components/DiffViewer.vue'
 import FinishReviewModal from '@/components/FinishReviewModal.vue'
 import GlobalSearchPalette from '@/components/GlobalSearchPalette.vue'
+import InboxPeekDrawer from '@/components/InboxPeekDrawer.vue'
 import KeyboardShortcutsBar from '@/components/KeyboardShortcutsBar.vue'
 import PRInboxView from '@/components/PRInboxView.vue'
 import PRLoaderModal from '@/components/PRLoaderModal.vue'
@@ -185,6 +186,33 @@ function handleKeydown(e: KeyboardEvent) {
     return
   }
 
+  if (isModKey(e) && !e.altKey && e.key.toLowerCase() === 'i') {
+    if (review.screen === 'review') {
+      e.preventDefault()
+      review.toggleInboxPeek()
+    }
+    return
+  }
+
+  if (isModKey(e) && !e.altKey && e.key.toLowerCase() === 'w') {
+    if (review.screen === 'review' && review.openTabs.length > 0 && review.prKey) {
+      e.preventDefault()
+      void review.closeTab(review.prKey)
+    }
+    return
+  }
+
+  if (isModKey(e) && !e.shiftKey && !e.altKey && e.key >= '1' && e.key <= '9') {
+    if (review.screen === 'review') {
+      const targetTab = review.openTabs[Number(e.key) - 1]
+      if (targetTab) {
+        e.preventDefault()
+        void review.switchToTab(targetTab.key)
+      }
+    }
+    return
+  }
+
   if (isModKey(e) && !e.altKey && e.key === ',') {
     e.preventDefault()
     if (settings.isOpen) {
@@ -236,6 +264,11 @@ function handleKeydown(e: KeyboardEvent) {
       return
     }
     if (e.defaultPrevented) {
+      return
+    }
+    if (review.inboxPeekOpen) {
+      e.preventDefault()
+      review.toggleInboxPeek(false)
       return
     }
     if (review.screen === 'review' && review.zenMode && !isEditableElement(e.target)) {
@@ -449,6 +482,7 @@ onBeforeUnmount(() => {
     <!-- 3. Guided PR Review Screen -->
     <div v-else key="review" class="flex h-screen flex-col overflow-hidden bg-canvas text-ink">
       <TopBar v-if="!review.zenMode" @open-command-palette="showCommandPalette = true" />
+      <InboxPeekDrawer v-if="!review.zenMode" />
 
       <!-- Live PR Update Banner -->
       <div
