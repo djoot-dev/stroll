@@ -5,6 +5,7 @@ import type { ReviewerCandidate } from '@/services/github'
 
 const props = defineProps<{
   search: (query: string) => Promise<ReviewerCandidate[]>
+  submitting?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -50,17 +51,33 @@ async function runSearch(q: string) {
 }
 
 watch(query, (q) => {
+  if (props.submitting) return
   isOpen.value = true
   if (debounceTimer) clearTimeout(debounceTimer)
   debounceTimer = setTimeout(() => runSearch(q), DEBOUNCE_MS)
 })
+
+watch(
+  () => props.submitting,
+  (next, prev) => {
+    if (next) {
+      isOpen.value = false
+      if (debounceTimer) clearTimeout(debounceTimer)
+    } else if (prev && !next) {
+      void nextTick(() => inputRef.value?.focus())
+    }
+  },
+)
 
 const hasSuggestedSection = computed(
   () => !query.value.trim() && candidates.value.some((c) => c.suggested),
 )
 
 const showList = computed(
-  () => isOpen.value && (candidates.value.length > 0 || isLoading.value || query.value.trim() !== ''),
+  () =>
+    !props.submitting &&
+    isOpen.value &&
+    (candidates.value.length > 0 || isLoading.value || query.value.trim() !== ''),
 )
 
 function updatePosition() {
@@ -77,17 +94,26 @@ function updatePosition() {
 }
 
 function select(candidate: ReviewerCandidate) {
+  if (props.submitting) return
+  query.value = candidate.login
+  isOpen.value = false
+  if (debounceTimer) clearTimeout(debounceTimer)
   emit('submit', candidate.login)
 }
 
 function onEnter() {
+  if (props.submitting) return
   const active = candidates.value[activeIndex.value]
   if (isOpen.value && active) {
     select(active)
     return
   }
   const raw = query.value.trim()
-  if (raw) emit('submit', raw)
+  if (raw) {
+    isOpen.value = false
+    if (debounceTimer) clearTimeout(debounceTimer)
+    emit('submit', raw)
+  }
 }
 
 function move(delta: number) {
@@ -106,6 +132,7 @@ function move(delta: number) {
 }
 
 function onEscape() {
+  if (props.submitting) return
   if (isOpen.value && query.value) {
     isOpen.value = false
     return
@@ -139,6 +166,7 @@ onBeforeUnmount(() => {
       ref="inputRef"
       v-model="query"
       type="text"
+      :disabled="submitting"
       placeholder="Search users…"
       autocomplete="off"
       spellcheck="false"
@@ -147,7 +175,7 @@ onBeforeUnmount(() => {
       :aria-expanded="showList"
       :aria-controls="listboxId"
       :aria-activedescendant="activeIndex >= 0 ? `${listboxId}-opt-${activeIndex}` : undefined"
-      class="w-36 rounded-lg border border-terra-border bg-canvas-inset px-2 py-1 text-[11px] text-ink focus:outline-none"
+      class="w-36 rounded-lg border border-terra-border bg-canvas-inset px-2 py-1 text-[11px] text-ink focus:outline-none disabled:opacity-60"
       @focus="isOpen = true; updatePosition()"
       @blur="onBlur"
       @keydown.down.prevent="move(1)"
@@ -157,9 +185,12 @@ onBeforeUnmount(() => {
     />
     <button
       type="submit"
-      class="rounded-lg bg-terra px-2 py-1 text-[10.5px] font-semibold text-white hover:bg-terra-hover"
+      :disabled="submitting"
+      :aria-busy="submitting"
+      class="inline-flex items-center gap-1 rounded-lg bg-terra px-2 py-1 text-[10.5px] font-semibold text-white hover:bg-terra-hover disabled:opacity-60"
     >
-      Request
+      <Loader2 v-if="submitting" class="h-3 w-3 animate-spin" />
+      <span>{{ submitting ? 'Requesting…' : 'Request' }}</span>
     </button>
 
     <Teleport to="body">

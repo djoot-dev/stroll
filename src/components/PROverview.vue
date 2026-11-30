@@ -137,6 +137,8 @@ const isUpdatingLifecycle = ref(false)
 const lifecycleError = ref<string | null>(null)
 const isAddingLabel = ref(false)
 const isAddingReviewer = ref(false)
+const isRequestingReviewer = ref(false)
+const pendingReviewerLogin = ref<string | null>(null)
 
 function formatRelativeTime(iso: string | null | undefined): string {
   if (!iso) return ''
@@ -296,6 +298,7 @@ interface ReviewerSummary {
   avatarUrl: string
   isTeam: boolean
   status: 'APPROVED' | 'CHANGES_REQUESTED' | 'COMMENTED' | 'DISMISSED' | 'REQUESTED'
+  isPending?: boolean
 }
 
 const reviewerSummaries = computed<ReviewerSummary[]>(() => {
@@ -347,6 +350,24 @@ const reviewerSummaries = computed<ReviewerSummary[]>(() => {
         avatarUrl: req.avatarUrl,
         isTeam: true,
         status: 'REQUESTED',
+      })
+    }
+  }
+
+  const pendingLogin = pendingReviewerLogin.value
+  if (pendingLogin) {
+    const existing = byLogin.get(pendingLogin)
+    if (existing) {
+      byLogin.set(pendingLogin, { ...existing, isPending: true })
+    } else {
+      byLogin.set(pendingLogin, {
+        key: `pending:${pendingLogin}`,
+        login: pendingLogin,
+        displayName: `@${pendingLogin}`,
+        avatarUrl: '',
+        isTeam: false,
+        status: 'REQUESTED',
+        isPending: true,
       })
     }
   }
@@ -563,6 +584,10 @@ watch(
     descriptionDraft.value = ''
     descriptionError.value = null
     showUnresolvedOnly.value = false
+    isAddingReviewer.value = false
+    isRequestingReviewer.value = false
+    pendingReviewerLogin.value = null
+    reviewerActionKey.value = null
     reviewerError.value = null
   },
 )
@@ -724,13 +749,19 @@ async function handleRemoveLabel(name: string) {
 }
 
 async function handleAddReviewer(login: string) {
-  if (!login.trim()) return
+  const clean = login.trim().replace(/^@/, '')
+  if (!clean || isRequestingReviewer.value) return
+  isRequestingReviewer.value = true
+  pendingReviewerLogin.value = clean
   reviewerError.value = null
   try {
-    await review.addReviewer(login)
+    await review.addReviewer(clean)
     isAddingReviewer.value = false
   } catch (err) {
     reviewerError.value = err instanceof Error ? err.message : 'Failed to request reviewer'
+  } finally {
+    isRequestingReviewer.value = false
+    pendingReviewerLogin.value = null
   }
 }
 
@@ -1350,6 +1381,7 @@ async function handleRerequestReviewer(reviewer: ReviewerSummary) {
           <ReviewerPicker
             v-if="isAddingReviewer"
             :search="review.searchReviewerCandidates"
+            :submitting="isRequestingReviewer"
             @submit="handleAddReviewer"
             @cancel="isAddingReviewer = false"
           />
@@ -1372,7 +1404,8 @@ async function handleRerequestReviewer(reviewer: ReviewerSummary) {
           <li
             v-for="reviewer in reviewerSummaries"
             :key="reviewer.key"
-            class="flex items-center justify-between gap-3 px-5 py-2.5 text-xs"
+            class="flex items-center justify-between gap-3 px-5 py-2.5 text-xs transition-opacity"
+            :class="{ 'opacity-65': reviewer.isPending }"
           >
             <div class="flex min-w-0 items-center gap-2.5">
               <img
@@ -1393,45 +1426,54 @@ async function handleRerequestReviewer(reviewer: ReviewerSummary) {
 
             <div class="flex items-center gap-1.5">
               <span
-                class="shrink-0 rounded-full border px-2 py-0.5 text-[10.5px] font-medium"
-                :class="reviewStatusMeta(reviewer.status).class"
+                v-if="reviewer.isPending"
+                class="inline-flex shrink-0 items-center gap-1 rounded-full border border-border bg-canvas-elevated px-2 py-0.5 text-[10.5px] font-medium text-ink-muted"
               >
-                {{ reviewStatusMeta(reviewer.status).label }}
+                <Loader2 class="h-3 w-3 animate-spin" />
+                <span>Requesting…</span>
               </span>
-              <button
-                v-if="reviewer.status === 'REQUESTED'"
-                type="button"
-                title="Remove reviewer request"
-                :disabled="reviewerActionKey === reviewer.key"
-                :aria-busy="reviewerActionKey === reviewer.key"
-                class="rounded p-0.5 text-ink-faint transition-colors hover:bg-canvas-elevated hover:text-ink disabled:opacity-40"
-                @click="handleRemoveReviewer(reviewer)"
-              >
-                <Loader2
-                  v-if="reviewerActionKey === reviewer.key"
-                  class="h-3 w-3 animate-spin"
-                />
-                <X v-else class="h-3 w-3" />
-              </button>
-              <button
-                v-else-if="
-                  !reviewer.isTeam &&
-                  reviewer.login !== pr.author.login &&
-                  pr.state === 'OPEN'
-                "
-                type="button"
-                title="Re-request review"
-                :disabled="reviewerActionKey === reviewer.key"
-                :aria-busy="reviewerActionKey === reviewer.key"
-                class="rounded p-0.5 text-ink-faint transition-colors hover:bg-canvas-elevated hover:text-terra-text disabled:opacity-40"
-                @click="handleRerequestReviewer(reviewer)"
-              >
-                <Loader2
-                  v-if="reviewerActionKey === reviewer.key"
-                  class="h-3 w-3 animate-spin"
-                />
-                <RotateCw v-else class="h-3 w-3" />
-              </button>
+              <template v-else>
+                <span
+                  class="shrink-0 rounded-full border px-2 py-0.5 text-[10.5px] font-medium"
+                  :class="reviewStatusMeta(reviewer.status).class"
+                >
+                  {{ reviewStatusMeta(reviewer.status).label }}
+                </span>
+                <button
+                  v-if="reviewer.status === 'REQUESTED'"
+                  type="button"
+                  title="Remove reviewer request"
+                  :disabled="reviewerActionKey === reviewer.key"
+                  :aria-busy="reviewerActionKey === reviewer.key"
+                  class="rounded p-0.5 text-ink-faint transition-colors hover:bg-canvas-elevated hover:text-ink disabled:opacity-40"
+                  @click="handleRemoveReviewer(reviewer)"
+                >
+                  <Loader2
+                    v-if="reviewerActionKey === reviewer.key"
+                    class="h-3 w-3 animate-spin"
+                  />
+                  <X v-else class="h-3 w-3" />
+                </button>
+                <button
+                  v-else-if="
+                    !reviewer.isTeam &&
+                    reviewer.login !== pr.author.login &&
+                    pr.state === 'OPEN'
+                  "
+                  type="button"
+                  title="Re-request review"
+                  :disabled="reviewerActionKey === reviewer.key"
+                  :aria-busy="reviewerActionKey === reviewer.key"
+                  class="rounded p-0.5 text-ink-faint transition-colors hover:bg-canvas-elevated hover:text-terra-text disabled:opacity-40"
+                  @click="handleRerequestReviewer(reviewer)"
+                >
+                  <Loader2
+                    v-if="reviewerActionKey === reviewer.key"
+                    class="h-3 w-3 animate-spin"
+                  />
+                  <RotateCw v-else class="h-3 w-3" />
+                </button>
+              </template>
             </div>
           </li>
         </ul>
