@@ -438,4 +438,98 @@ describe('TourSidebar stack navigation', () => {
     expect(setCommitFilterSpy).toHaveBeenCalledWith(firstCommit.oid)
     app.unmount()
   })
+
+  it('renders base branch on a separate row only when baseIsNotDefault is true', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+
+    const review = useReviewStore()
+    const pr = makePR()
+    pr.baseRefName = 'feat/some-long-base-branch-name'
+    review.pr = pr
+    await nextTick()
+
+    review.prStack = {
+      rootBaseRef: 'main',
+      baseIsNotDefault: true,
+      currentPosition: 2,
+      totalCount: 3,
+      ancestors: [
+        {
+          owner: 'acme',
+          repo: 'stroll',
+          number: 40,
+          title: 'Part 1',
+          url: 'https://github.com/acme/stroll/pull/40',
+          state: 'OPEN',
+          isDraft: false,
+          baseRefName: 'main',
+          headRefName: 'feat/some-long-base-branch-name',
+          isCrossRepository: false,
+          reviewDecision: null,
+          ciState: 'SUCCESS',
+          isCurrent: false,
+          children: [],
+        },
+      ],
+      current: {
+        owner: 'acme',
+        repo: 'stroll',
+        number: 42,
+        title: 'Middle PR',
+        url: 'https://github.com/acme/stroll/pull/42',
+        state: 'OPEN',
+        isDraft: false,
+        baseRefName: 'feat/some-long-base-branch-name',
+        headRefName: 'feat/part-2',
+        isCrossRepository: false,
+        reviewDecision: null,
+        ciState: 'SUCCESS',
+        isCurrent: true,
+        children: [],
+      },
+      descendants: [],
+      flatChain: [],
+    }
+
+    const root: MockNode = { type: 'root', props: {}, children: [] }
+    const app = createApp(ClientTourSidebar)
+    app.provide(ssrContextKey, { modules: new Set() })
+    app.use(pinia)
+    app.mount(root)
+    await nextTick()
+
+    const baseRow = findNodes(
+      root,
+      (n) =>
+        n.type === 'div' &&
+        typeof n.props.class === 'string' &&
+        n.props.class.includes('truncate') &&
+        collectText(n).includes('feat/some-long-base-branch-name'),
+    )[0]
+    expect(baseRow).toBeDefined()
+    expect(baseRow.props.title).toBe('Base branch: feat/some-long-base-branch-name')
+    expect(collectText(baseRow)).toContain('vs feat/some-long-base-branch-name')
+
+    // When base is the default branch, the second row is omitted
+    review.prStack = {
+      ...review.prStack,
+      baseIsNotDefault: false,
+      currentPosition: 1,
+      ancestors: [],
+    }
+    pr.baseRefName = 'main'
+    await nextTick()
+
+    const hiddenBaseRow = findNodes(
+      root,
+      (n) =>
+        n.type === 'div' &&
+        typeof n.props.title === 'string' &&
+        n.props.title.startsWith('Base branch:'),
+    )
+    expect(hiddenBaseRow).toHaveLength(0)
+
+    app.unmount()
+  })
 })

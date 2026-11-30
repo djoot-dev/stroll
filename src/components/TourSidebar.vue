@@ -458,49 +458,55 @@ function dirOnly(path: string): string {
 
         <div
           v-if="review.prStack"
-          class="mt-1.5 flex items-center justify-between gap-2 rounded-lg border border-border-muted bg-canvas px-2.5 py-1.5 text-[10.5px] text-ink-muted"
+          class="mt-1.5 flex flex-col gap-1 rounded-lg border border-border-muted bg-canvas px-2.5 py-1.5 text-[10.5px] text-ink-muted"
         >
-          <span class="truncate" :title="`PR stack ${review.prStack.currentPosition}/${review.prStack.totalCount} (base: ${review.pr?.baseRefName})`">
-            Stack <strong class="font-mono text-ink">{{ review.prStack.currentPosition }}/{{ review.prStack.totalCount }}</strong>
-            <template v-if="review.prStack.baseIsNotDefault">
-              · vs <code class="font-mono text-ink-secondary">{{ review.pr?.baseRefName }}</code>
-            </template>
-          </span>
-          <div class="flex shrink-0 items-center gap-1">
-            <button
-              v-if="prevStackNode"
-              type="button"
-              :disabled="review.isLoadingPR"
-              :aria-busy="isOpeningStackNode(prevStackNode)"
-              :title="`Previous in stack: #${prevStackNode.number}`"
-              class="inline-flex items-center gap-1 rounded border border-border bg-canvas-subtle px-1.5 py-0.5 font-mono text-[10px] text-ink-secondary transition-colors"
-              :class="
-                review.isLoadingPR
-                  ? 'cursor-not-allowed opacity-60'
-                  : 'hover:border-terra-border hover:text-terra-text'
-              "
-              @click="review.openStackPR(prevStackNode)"
-            >
-              <Loader2 v-if="isOpeningStackNode(prevStackNode)" class="h-2.5 w-2.5 animate-spin" />
-              <span>↑ #{{ prevStackNode.number }}</span>
-            </button>
-            <button
-              v-if="nextStackNode"
-              type="button"
-              :disabled="review.isLoadingPR"
-              :aria-busy="isOpeningStackNode(nextStackNode)"
-              :title="`Next in stack: #${nextStackNode.number}`"
-              class="inline-flex items-center gap-1 rounded border border-border bg-canvas-subtle px-1.5 py-0.5 font-mono text-[10px] text-ink-secondary transition-colors"
-              :class="
-                review.isLoadingPR
-                  ? 'cursor-not-allowed opacity-60'
-                  : 'hover:border-terra-border hover:text-terra-text'
-              "
-              @click="review.openStackPR(nextStackNode)"
-            >
-              <Loader2 v-if="isOpeningStackNode(nextStackNode)" class="h-2.5 w-2.5 animate-spin" />
-              <span>↓ #{{ nextStackNode.number }}</span>
-            </button>
+          <div class="flex items-center justify-between gap-2">
+            <span class="truncate" :title="`PR stack ${review.prStack.currentPosition}/${review.prStack.totalCount} (base: ${review.pr?.baseRefName})`">
+              Stack <strong class="font-mono text-ink">{{ review.prStack.currentPosition }}/{{ review.prStack.totalCount }}</strong>
+            </span>
+            <div class="flex shrink-0 items-center gap-1">
+              <button
+                v-if="prevStackNode"
+                type="button"
+                :disabled="review.isLoadingPR"
+                :aria-busy="isOpeningStackNode(prevStackNode)"
+                :title="`Previous in stack: #${prevStackNode.number}`"
+                class="inline-flex items-center gap-1 rounded border border-border bg-canvas-subtle px-1.5 py-0.5 font-mono text-[10px] text-ink-secondary transition-colors"
+                :class="
+                  review.isLoadingPR
+                    ? 'cursor-not-allowed opacity-60'
+                    : 'hover:border-terra-border hover:text-terra-text'
+                "
+                @click="review.openStackPR(prevStackNode)"
+              >
+                <Loader2 v-if="isOpeningStackNode(prevStackNode)" class="h-2.5 w-2.5 animate-spin" />
+                <span>↑ #{{ prevStackNode.number }}</span>
+              </button>
+              <button
+                v-if="nextStackNode"
+                type="button"
+                :disabled="review.isLoadingPR"
+                :aria-busy="isOpeningStackNode(nextStackNode)"
+                :title="`Next in stack: #${nextStackNode.number}`"
+                class="inline-flex items-center gap-1 rounded border border-border bg-canvas-subtle px-1.5 py-0.5 font-mono text-[10px] text-ink-secondary transition-colors"
+                :class="
+                  review.isLoadingPR
+                    ? 'cursor-not-allowed opacity-60'
+                    : 'hover:border-terra-border hover:text-terra-text'
+                "
+                @click="review.openStackPR(nextStackNode)"
+              >
+                <Loader2 v-if="isOpeningStackNode(nextStackNode)" class="h-2.5 w-2.5 animate-spin" />
+                <span>↓ #{{ nextStackNode.number }}</span>
+              </button>
+            </div>
+          </div>
+          <div
+            v-if="review.prStack.baseIsNotDefault"
+            class="min-w-0 truncate"
+            :title="`Base branch: ${review.pr?.baseRefName}`"
+          >
+            vs <code class="font-mono text-ink-secondary">{{ review.pr?.baseRefName }}</code>
           </div>
         </div>
         <div
