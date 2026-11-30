@@ -377,3 +377,300 @@ export function applyMarkdownFormat(
 
   return applyLinePrefix(body, action, start, end)
 }
+
+const WRAP_PAIRS: Record<string, [string, string]> = {
+  '`': ['`', '`'],
+  '*': ['*', '*'],
+  _: ['_', '_'],
+  '~': ['~', '~'],
+  '[': ['[', ']'],
+  '(': ['(', ')'],
+}
+
+const LIST_ITEM_PATTERN = /^(\s*)(?:([-*+])\s(?:\[[ xX]\]\s)?|(\d+)([.)])\s)/
+
+function getLineBounds(body: string, pos: number): { lineStart: number; lineEnd: number } {
+  const lineStart = body.lastIndexOf('\n', pos - 1) + 1
+  const nextNewline = body.indexOf('\n', pos)
+  const lineEnd = nextNewline === -1 ? body.length : nextNewline
+  return { lineStart, lineEnd }
+}
+
+function hasClosingFenceBelow(body: string, fromIndex: number, fenceChar: string, minLen: number): boolean {
+  const remaining = body.slice(fromIndex)
+  const lines = remaining.split('\n')
+  const closePattern = new RegExp(`^\\s*${fenceChar === '`' ? '`' : '~'}{${minLen},}\\s*$`)
+  for (let i = 1; i < lines.length; i++) {
+    if (closePattern.test(lines[i])) {
+      return true
+    }
+  }
+  return false
+}
+
+/**
+ * Handles `Enter` inside a Markdown textarea:
+ * - Continues bullet, numbered, task, and blockquote prefixes.
+ * - Exits the list/quote when pressing `Enter` on an empty item.
+ * - Auto-closes fenced code blocks when pressing `Enter` after an opening fence.
+ * Returns `null` when default browser newline behavior should proceed.
+ */
+export function handleMarkdownEnter(
+  body: string,
+  selectionStart: number,
+  selectionEnd: number,
+): FormatResult | null {
+  const rawStart = Math.max(0, Math.min(selectionStart, body.length))
+  const rawEnd = Math.max(rawStart, Math.min(selectionEnd, body.length))
+
+  const selected = body.slice(rawStart, rawEnd)
+  if (selected.includes('\n')) return null
+
+  const effectiveBody =
+    rawStart === rawEnd ? body : `${body.slice(0, rawStart)}${body.slice(rawEnd)}`
+  const pos = rawStart
+
+  if (isInsideFencedCodeBlock(effectiveBody, pos)) return null
+
+  const { lineStart, lineEnd } = getLineBounds(effectiveBody, pos)
+  const lineBeforeCaret = effectiveBody.slice(lineStart, pos)
+  const lineAfterCaret = effectiveBody.slice(pos, lineEnd)
+
+  // Opening fenced code block (``` or ~~~)
+  const fenceMatch = lineBeforeCaret.match(/^(\s*)(`{3,}|~{3,})([^`~]*)$/)
+  if (fenceMatch && lineAfterCaret.trim() === '') {
+    const [, indent, fence] = fenceMatch
+    const fenceChar = fence[0]
+    if (!hasClosingFenceBelow(effectiveBody, lineEnd, fenceChar, fence.length)) {
+      const insert = `\n${indent}\n${indent}${fence}`
+      const cursor = pos + 1 + indent.length
+      return {
+        text: `${effectiveBody.slice(0, pos)}${insert}${effectiveBody.slice(pos)}`,
+        selectionStart: cursor,
+        selectionEnd: cursor,
+      }
+    }
+  }
+
+  // Task list (- [ ] , - [x] , * [ ] , + [ ] )
+  const taskMatch = lineBeforeCaret.match(/^(\s*)([-*+])\s\[[ xX]\]\s(.*)$/)
+  if (taskMatch) {
+    const [, indent, marker, rest] = taskMatch
+    if (rest.trim() === '' && lineAfterCaret.trim() === '') {
+      return {
+        text: `${effectiveBody.slice(0, lineStart)}${effectiveBody.slice(lineEnd)}`,
+        selectionStart: lineStart,
+        selectionEnd: lineStart,
+      }
+    }
+    const prefix = `\n${indent}${marker} [ ] `
+    const cursor = pos + prefix.length
+    return {
+      text: `${effectiveBody.slice(0, pos)}${prefix}${effectiveBody.slice(pos)}`,
+      selectionStart: cursor,
+      selectionEnd: cursor,
+    }
+  }
+
+  // Bullet list (- , * , + )
+  const bulletMatch = lineBeforeCaret.match(/^(\s*)([-*+])\s(.*)$/)
+  if (bulletMatch) {
+    const [, indent, marker, rest] = bulletMatch
+    if (rest.trim() === '' && lineAfterCaret.trim() === '') {
+      return {
+        text: `${effectiveBody.slice(0, lineStart)}${effectiveBody.slice(lineEnd)}`,
+        selectionStart: lineStart,
+        selectionEnd: lineStart,
+      }
+    }
+    const prefix = `\n${indent}${marker} `
+    const cursor = pos + prefix.length
+    return {
+      text: `${effectiveBody.slice(0, pos)}${prefix}${effectiveBody.slice(pos)}`,
+      selectionStart: cursor,
+      selectionEnd: cursor,
+    }
+  }
+
+  // Numbered list (1. , 1) )
+  const numberedMatch = lineBeforeCaret.match(/^(\s*)(\d+)([.)])\s(.*)$/)
+  if (numberedMatch) {
+    const [, indent, numStr, delim, rest] = numberedMatch
+    if (rest.trim() === '' && lineAfterCaret.trim() === '') {
+      return {
+        text: `${effectiveBody.slice(0, lineStart)}${effectiveBody.slice(lineEnd)}`,
+        selectionStart: lineStart,
+        selectionEnd: lineStart,
+      }
+    }
+    const nextNum = Number(numStr) + 1
+    const prefix = `\n${indent}${nextNum}${delim} `
+    const cursor = pos + prefix.length
+    return {
+      text: `${effectiveBody.slice(0, pos)}${prefix}${effectiveBody.slice(pos)}`,
+      selectionStart: cursor,
+      selectionEnd: cursor,
+    }
+  }
+
+  // Blockquote (> , > > )
+  const quoteMatch = lineBeforeCaret.match(/^(\s*(?:>\s?)+)(.*)$/)
+  if (quoteMatch) {
+    const [, rawPrefix, rest] = quoteMatch
+    if (rest.trim() === '' && lineAfterCaret.trim() === '') {
+      return {
+        text: `${effectiveBody.slice(0, lineStart)}${effectiveBody.slice(lineEnd)}`,
+        selectionStart: lineStart,
+        selectionEnd: lineStart,
+      }
+    }
+    const normalizedPrefix = rawPrefix.endsWith(' ') ? rawPrefix : `${rawPrefix} `
+    const prefix = `\n${normalizedPrefix}`
+    const cursor = pos + prefix.length
+    return {
+      text: `${effectiveBody.slice(0, pos)}${prefix}${effectiveBody.slice(pos)}`,
+      selectionStart: cursor,
+      selectionEnd: cursor,
+    }
+  }
+
+  return null
+}
+
+/**
+ * Handles `Tab` / `Shift+Tab` inside a Markdown textarea:
+ * Indents or outdents list items (or lines inside fenced code blocks) by 2 spaces.
+ * Returns `null` outside lists/code blocks so standard focus navigation is preserved.
+ */
+export function handleMarkdownTab(
+  body: string,
+  selectionStart: number,
+  selectionEnd: number,
+  outdent: boolean,
+): FormatResult | null {
+  const start = Math.max(0, Math.min(selectionStart, body.length))
+  const end = Math.max(start, Math.min(selectionEnd, body.length))
+
+  const { lineStart: firstLineStart } = getLineBounds(body, start)
+  const endAnchor = end > start && body[end - 1] === '\n' ? end - 1 : end
+  const { lineEnd: lastLineEnd } = getLineBounds(body, endAnchor)
+
+  const block = body.slice(firstLineStart, lastLineEnd)
+  const lines = block.split('\n')
+
+  const inCodeBlock = isInsideFencedCodeBlock(body, start)
+  if (!inCodeBlock) {
+    const hasListItem = lines.some((line) => LIST_ITEM_PATTERN.test(line))
+    const allListOrBlank = lines.every((line) => line.trim() === '' || LIST_ITEM_PATTERN.test(line))
+    if (!hasListItem || !allListOrBlank) {
+      return null
+    }
+  }
+
+  const deltas: number[] = []
+  const transformedLines = lines.map((line) => {
+    if (outdent) {
+      if (line.startsWith('  ')) {
+        deltas.push(-2)
+        return line.slice(2)
+      }
+      if (line.startsWith(' ') || line.startsWith('\t')) {
+        deltas.push(-1)
+        return line.slice(1)
+      }
+      deltas.push(0)
+      return line
+    }
+
+    if (lines.length > 1 && line.trim() === '') {
+      deltas.push(0)
+      return line
+    }
+    deltas.push(2)
+    return `  ${line}`
+  })
+
+  const totalDelta = deltas.reduce((sum, d) => sum + d, 0)
+  const nextBlock = transformedLines.join('\n')
+  const text = `${body.slice(0, firstLineStart)}${nextBlock}${body.slice(lastLineEnd)}`
+
+  const firstDelta = deltas[0] ?? 0
+  const nextStart = Math.max(firstLineStart, start + firstDelta)
+  const nextEnd =
+    start === end
+      ? nextStart
+      : Math.max(nextStart, end + totalDelta)
+
+  return {
+    text,
+    selectionStart: nextStart,
+    selectionEnd: nextEnd,
+  }
+}
+
+/**
+ * Wraps a non-empty single-line selection when typing a pairing character
+ * (`` ` ``, `*`, `_`, `~`, `[`, `(`), keeping the inner text selected.
+ */
+export function handleMarkdownWrapSelection(
+  body: string,
+  key: string,
+  selectionStart: number,
+  selectionEnd: number,
+): FormatResult | null {
+  const pair = WRAP_PAIRS[key]
+  if (!pair) return null
+
+  const start = Math.max(0, Math.min(selectionStart, body.length))
+  const end = Math.max(start, Math.min(selectionEnd, body.length))
+  if (start === end) return null
+
+  if (isInsideFencedCodeBlock(body, start)) return null
+
+  const selected = body.slice(start, end)
+  if (selected.includes('\n')) return null
+
+  const [open, close] = pair
+  return {
+    text: `${body.slice(0, start)}${open}${selected}${close}${body.slice(end)}`,
+    selectionStart: start + open.length,
+    selectionEnd: end + open.length,
+  }
+}
+
+/**
+ * Removes an empty list, task, or quote prefix on the current line in one `Backspace` press.
+ * Preserves leading indentation if present.
+ */
+export function handleMarkdownBackspace(
+  body: string,
+  selectionStart: number,
+  selectionEnd: number,
+): FormatResult | null {
+  const start = Math.max(0, Math.min(selectionStart, body.length))
+  const end = Math.max(start, Math.min(selectionEnd, body.length))
+  if (start !== end) return null
+
+  if (isInsideFencedCodeBlock(body, start)) return null
+
+  const { lineStart } = getLineBounds(body, start)
+  const lineBeforeCaret = body.slice(lineStart, start)
+
+  const match =
+    lineBeforeCaret.match(/^(\s*)([-*+]\s\[[ xX]\]\s)$/) ??
+    lineBeforeCaret.match(/^(\s*)([-*+]\s)$/) ??
+    lineBeforeCaret.match(/^(\s*)(\d+[.)]\s)$/) ??
+    lineBeforeCaret.match(/^(\s*)((?:>\s?)+)$/)
+
+  if (!match) return null
+
+  const indent = match[1]
+  const removeStart = lineStart + indent.length
+  if (removeStart === start) return null
+
+  return {
+    text: `${body.slice(0, removeStart)}${body.slice(start)}`,
+    selectionStart: removeStart,
+    selectionEnd: removeStart,
+  }
+}

@@ -4,6 +4,10 @@ import {
   computeTextDiff,
   extractHttpUrl,
   formatPastedLink,
+  handleMarkdownBackspace,
+  handleMarkdownEnter,
+  handleMarkdownTab,
+  handleMarkdownWrapSelection,
 } from '../markdownFormat'
 
 describe('extractHttpUrl', () => {
@@ -189,5 +193,202 @@ describe('computeTextDiff', () => {
       end: 2,
       replacement: '',
     })
+  })
+})
+
+describe('handleMarkdownEnter', () => {
+  it('continues bullet lists with matching marker and indentation, and exits on empty item', () => {
+    expect(handleMarkdownEnter('  * first', 9, 9)).toEqual({
+      text: '  * first\n  * ',
+      selectionStart: 14,
+      selectionEnd: 14,
+    })
+
+    expect(handleMarkdownEnter('- first\n- ', 10, 10)).toEqual({
+      text: '- first\n',
+      selectionStart: 8,
+      selectionEnd: 8,
+    })
+  })
+
+  it('splits a list item when pressing Enter in the middle of the line', () => {
+    expect(handleMarkdownEnter('- hello world', 8, 8)).toEqual({
+      text: '- hello \n- world',
+      selectionStart: 11,
+      selectionEnd: 11,
+    })
+  })
+
+  it('continues numbered lists with incremented numbers and exits on empty item', () => {
+    expect(handleMarkdownEnter('1. first', 8, 8)).toEqual({
+      text: '1. first\n2. ',
+      selectionStart: 12,
+      selectionEnd: 12,
+    })
+
+    expect(handleMarkdownEnter('2) second', 9, 9)).toEqual({
+      text: '2) second\n3) ',
+      selectionStart: 13,
+      selectionEnd: 13,
+    })
+
+    expect(handleMarkdownEnter('1. first\n2. ', 12, 12)).toEqual({
+      text: '1. first\n',
+      selectionStart: 9,
+      selectionEnd: 9,
+    })
+  })
+
+  it('continues task lists with unchecked boxes even after checked items', () => {
+    expect(handleMarkdownEnter('- [x] done', 10, 10)).toEqual({
+      text: '- [x] done\n- [ ] ',
+      selectionStart: 17,
+      selectionEnd: 17,
+    })
+
+    expect(handleMarkdownEnter('- [x] done\n- [ ] ', 17, 17)).toEqual({
+      text: '- [x] done\n',
+      selectionStart: 11,
+      selectionEnd: 11,
+    })
+  })
+
+  it('continues and exits blockquotes', () => {
+    expect(handleMarkdownEnter('> note', 6, 6)).toEqual({
+      text: '> note\n> ',
+      selectionStart: 9,
+      selectionEnd: 9,
+    })
+
+    expect(handleMarkdownEnter('> note\n> ', 9, 9)).toEqual({
+      text: '> note\n',
+      selectionStart: 7,
+      selectionEnd: 7,
+    })
+  })
+
+  it('auto-closes an unclosed fenced code block and skips continuation inside fences', () => {
+    expect(handleMarkdownEnter('```ts', 5, 5)).toEqual({
+      text: '```ts\n\n```',
+      selectionStart: 6,
+      selectionEnd: 6,
+    })
+
+    // Already has a closing fence below
+    expect(handleMarkdownEnter('```ts\ncode\n```', 5, 5)).toBeNull()
+
+    // Inside a fenced code block, `- item` should not continue as a markdown list
+    expect(handleMarkdownEnter('```\n- item', 10, 10)).toBeNull()
+  })
+
+  it('returns null for normal prose lines', () => {
+    expect(handleMarkdownEnter('just a line', 11, 11)).toBeNull()
+  })
+})
+
+describe('handleMarkdownTab', () => {
+  it('indents and outdents single and multi-line list items by 2 spaces', () => {
+    const indented = handleMarkdownTab('- item', 6, 6, false)
+    expect(indented).toEqual({
+      text: '  - item',
+      selectionStart: 8,
+      selectionEnd: 8,
+    })
+
+    const outdented = handleMarkdownTab('  - item', 8, 8, true)
+    expect(outdented).toEqual({
+      text: '- item',
+      selectionStart: 6,
+      selectionEnd: 6,
+    })
+
+    const multi = handleMarkdownTab('- one\n- two', 2, 11, false)
+    expect(multi).toEqual({
+      text: '  - one\n  - two',
+      selectionStart: 4,
+      selectionEnd: 15,
+    })
+  })
+
+  it('indents inside fenced code blocks and returns null on normal prose', () => {
+    expect(handleMarkdownTab('```\nconst x = 1', 15, 15, false)).toEqual({
+      text: '```\n  const x = 1',
+      selectionStart: 17,
+      selectionEnd: 17,
+    })
+
+    expect(handleMarkdownTab('normal paragraph', 5, 5, false)).toBeNull()
+  })
+})
+
+describe('handleMarkdownWrapSelection', () => {
+  it('wraps selected text and keeps the inner text selected', () => {
+    const once = handleMarkdownWrapSelection('hello world', '*', 6, 11)
+    expect(once).toEqual({
+      text: 'hello *world*',
+      selectionStart: 7,
+      selectionEnd: 12,
+    })
+
+    // Typing `*` again produces `**world**`
+    const twice = handleMarkdownWrapSelection(once!.text, '*', once!.selectionStart, once!.selectionEnd)
+    expect(twice).toEqual({
+      text: 'hello **world**',
+      selectionStart: 8,
+      selectionEnd: 13,
+    })
+
+    expect(handleMarkdownWrapSelection('fn', '(', 0, 2)).toEqual({
+      text: '(fn)',
+      selectionStart: 1,
+      selectionEnd: 3,
+    })
+  })
+
+  it('returns null when selection is empty, multiline, or inside a code block', () => {
+    expect(handleMarkdownWrapSelection('hello', '`', 2, 2)).toBeNull()
+    expect(handleMarkdownWrapSelection('a\nb', '`', 0, 3)).toBeNull()
+    expect(handleMarkdownWrapSelection('```\nfoo', '`', 4, 7)).toBeNull()
+  })
+})
+
+describe('handleMarkdownBackspace', () => {
+  it('removes empty list, task, and quote prefixes in one keystroke', () => {
+    expect(handleMarkdownBackspace('- ', 2, 2)).toEqual({
+      text: '',
+      selectionStart: 0,
+      selectionEnd: 0,
+    })
+
+    expect(handleMarkdownBackspace('12. ', 4, 4)).toEqual({
+      text: '',
+      selectionStart: 0,
+      selectionEnd: 0,
+    })
+
+    expect(handleMarkdownBackspace('- [ ] ', 6, 6)).toEqual({
+      text: '',
+      selectionStart: 0,
+      selectionEnd: 0,
+    })
+
+    expect(handleMarkdownBackspace('> ', 2, 2)).toEqual({
+      text: '',
+      selectionStart: 0,
+      selectionEnd: 0,
+    })
+  })
+
+  it('preserves leading indentation when removing an empty nested prefix', () => {
+    expect(handleMarkdownBackspace('  - ', 4, 4)).toEqual({
+      text: '  ',
+      selectionStart: 2,
+      selectionEnd: 2,
+    })
+  })
+
+  it('returns null when the line has content or inside fenced code blocks', () => {
+    expect(handleMarkdownBackspace('- a', 3, 3)).toBeNull()
+    expect(handleMarkdownBackspace('```\n- ', 6, 6)).toBeNull()
   })
 })

@@ -17,6 +17,11 @@ import {
   applyMarkdownFormat,
   computeTextDiff,
   formatPastedLink,
+  handleMarkdownBackspace,
+  handleMarkdownEnter,
+  handleMarkdownTab,
+  handleMarkdownWrapSelection,
+  type FormatResult,
   type MarkdownFormatAction,
 } from '@/services/markdownFormat'
 import { formatShortcut, isModKey } from '@/services/shortcuts'
@@ -167,6 +172,8 @@ function onTextareaKeydown(e: KeyboardEvent) {
     return
   }
 
+  if (e.isComposing) return
+
   if (!e.shiftKey && !e.altKey && isModKey(e)) {
     const action = FORMAT_SHORTCUTS[e.key.toLowerCase()]
     if (action) {
@@ -174,6 +181,28 @@ function onTextareaKeydown(e: KeyboardEvent) {
       e.stopPropagation()
       handleFormat(action)
     }
+    return
+  }
+
+  const el = textareaRef.value
+  if (!el) return
+  if (e.metaKey || e.ctrlKey || e.altKey) return
+
+  let result: FormatResult | null = null
+  if (e.key === 'Enter' && !e.shiftKey) {
+    result = handleMarkdownEnter(modelValue.value, el.selectionStart, el.selectionEnd)
+  } else if (e.key === 'Tab') {
+    result = handleMarkdownTab(modelValue.value, el.selectionStart, el.selectionEnd, e.shiftKey)
+  } else if (e.key === 'Backspace' && !e.shiftKey) {
+    result = handleMarkdownBackspace(modelValue.value, el.selectionStart, el.selectionEnd)
+  } else if (e.key.length === 1) {
+    result = handleMarkdownWrapSelection(modelValue.value, e.key, el.selectionStart, el.selectionEnd)
+  }
+
+  if (result) {
+    e.preventDefault()
+    e.stopPropagation()
+    void applyFormatResult(result.text, result.selectionStart, result.selectionEnd)
   }
 }
 
