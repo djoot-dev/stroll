@@ -24,6 +24,10 @@ pub fn run() {
             commands::keychain::save_github_token,
             commands::keychain::load_github_token,
             commands::keychain::delete_github_token,
+            commands::pr_cache::save_pr_cache,
+            commands::pr_cache::load_pr_cache,
+            commands::pr_cache::list_pr_cache_keys,
+            commands::pr_cache::clear_pr_cache,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Stroll Tauri application");

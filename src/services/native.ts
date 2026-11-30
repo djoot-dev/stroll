@@ -6,7 +6,7 @@ import {
   sendNotification,
 } from '@tauri-apps/plugin-notification'
 import { openUrl } from '@tauri-apps/plugin-opener'
-import type { LocalEditor } from '@/types/pr'
+import type { LocalEditor, PullRequestData } from '@/types/pr'
 
 export interface RuntimeInfo {
   app_version: string
@@ -442,5 +442,78 @@ export async function copyToClipboard(text: string): Promise<boolean> {
     return ok
   } catch {
     return false
+  }
+}
+
+export interface DiskPRCacheKey {
+  owner: string
+  repo: string
+  number: number
+}
+
+/**
+ * Persists a full `PullRequestData` payload to Tauri's app cache directory.
+ * No-ops in browser-only mode.
+ */
+export async function saveDiskPRCache(data: PullRequestData): Promise<void> {
+  if (!isTauriRuntime() || data.isMock) return
+  try {
+    await invoke('save_pr_cache', {
+      owner: data.owner,
+      repo: data.repo,
+      number: data.number,
+      data,
+    })
+  } catch {
+    // Disk cache persistence is best-effort
+  }
+}
+
+/**
+ * Loads a persisted `PullRequestData` payload from Tauri's app cache directory.
+ * Returns `null` in browser-only mode or when missing/expired.
+ */
+export async function loadDiskPRCache(
+  owner: string,
+  repo: string,
+  number: number,
+): Promise<PullRequestData | null> {
+  if (!isTauriRuntime()) return null
+  try {
+    const data = await invoke<PullRequestData | null>('load_pr_cache', {
+      owner,
+      repo,
+      number,
+    })
+    return data ?? null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Lists keys (`owner/repo#number`) of PRs currently cached on disk in Tauri.
+ * Returns an empty array in browser-only mode.
+ */
+export async function listDiskPRCacheKeys(): Promise<string[]> {
+  if (!isTauriRuntime()) return []
+  try {
+    const keys = await invoke<DiskPRCacheKey[]>('list_pr_cache_keys')
+    return keys.map((k) => `${k.owner}/${k.repo}#${k.number}`)
+  } catch {
+    return []
+  }
+}
+
+/**
+ * Deletes all persisted PR cache files from Tauri's app cache directory.
+ * No-ops in browser-only mode.
+ */
+export async function clearDiskPRCache(): Promise<void> {
+  if (!isTauriRuntime()) return
+  try {
+    await invoke('clear_pr_cache')
+  } catch {
+    // Best-effort cleanup
   }
 }

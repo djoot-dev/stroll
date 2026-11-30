@@ -4,6 +4,7 @@ pub mod csharp_index;
 pub mod gh;
 pub mod git;
 pub mod keychain;
+pub mod pr_cache;
 
 use serde::Serialize;
 
