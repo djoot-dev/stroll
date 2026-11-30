@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { Check, ChevronLeft, ChevronRight, FolderGit2, Minimize2, RefreshCw, X } from '@lucide/vue'
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import CommandPaletteModal from '@/components/CommandPaletteModal.vue'
 import DiffViewer from '@/components/DiffViewer.vue'
 import FinishReviewModal from '@/components/FinishReviewModal.vue'
+import GlobalSearchPalette from '@/components/GlobalSearchPalette.vue'
 import KeyboardShortcutsBar from '@/components/KeyboardShortcutsBar.vue'
 import PRInboxView from '@/components/PRInboxView.vue'
 import PRLoaderModal from '@/components/PRLoaderModal.vue'
@@ -35,6 +36,7 @@ const SCROLL_SMOOTHING = 10
 const stepTransitionName = ref<'step-next' | 'step-prev'>('step-next')
 const previewScrollRef = ref<HTMLElement | null>(null)
 const showCommandPalette = ref(false)
+const showGlobalSearch = ref(false)
 const showShortcutsModal = ref(false)
 
 let currentScrollTop: number | null = null
@@ -128,9 +130,34 @@ watch(
 
 watch(
   () => [review.activeView, review.currentStep?.file.path] as const,
-  () => {
+  ([nextView], [prevView]) => {
+    if (nextView === 'overview' && prevView === 'overview') return
     resetPreviewScroll()
   },
+)
+
+watch(
+  () => review.pr,
+  (nextPr, prevPr) => {
+    const el = previewScrollRef.value
+    if (
+      !el ||
+      review.activeView !== 'overview' ||
+      !nextPr ||
+      !prevPr ||
+      nextPr.id !== prevPr.id
+    ) {
+      return
+    }
+    const savedScrollTop = el.scrollTop
+    if (savedScrollTop <= 0) return
+    void nextTick(() => {
+      if (previewScrollRef.value && review.activeView === 'overview') {
+        previewScrollRef.value.scrollTop = savedScrollTop
+      }
+    })
+  },
+  { flush: 'sync' },
 )
 
 function isEditableElement(target: EventTarget | null): boolean {
@@ -140,9 +167,19 @@ function isEditableElement(target: EventTarget | null): boolean {
 }
 
 function handleKeydown(e: KeyboardEvent) {
+  if (isModKey(e) && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'f') {
+    if (review.screen === 'review' && review.pr) {
+      e.preventDefault()
+      showCommandPalette.value = false
+      showGlobalSearch.value = !showGlobalSearch.value
+    }
+    return
+  }
+
   if (isModKey(e) && !e.altKey && e.key.toLowerCase() === 'k') {
     if (review.screen === 'review' && review.pr) {
       e.preventDefault()
+      showGlobalSearch.value = false
       showCommandPalette.value = !showCommandPalette.value
     }
     return
@@ -162,6 +199,11 @@ function handleKeydown(e: KeyboardEvent) {
     if (showShortcutsModal.value) {
       e.preventDefault()
       showShortcutsModal.value = false
+      return
+    }
+    if (showGlobalSearch.value) {
+      e.preventDefault()
+      showGlobalSearch.value = false
       return
     }
     if (showCommandPalette.value) {
@@ -203,7 +245,7 @@ function handleKeydown(e: KeyboardEvent) {
     }
   }
 
-  if (settings.isOpen || review.isLoadingPR || review.showFinishModal || review.showLoaderModal || showCommandPalette.value) return
+  if (settings.isOpen || review.isLoadingPR || review.showFinishModal || review.showLoaderModal || showCommandPalette.value || showGlobalSearch.value) return
   if (review.screen !== 'review') return
   if (isEditableElement(e.target)) return
   if (e.metaKey || e.ctrlKey || e.altKey) return
@@ -270,8 +312,6 @@ function handleWindowBlur() {
   heldScrollDirection = 0
 }
 
-const OVERVIEW_PULSE_INTERVAL_MS = 20_000
-const STEP_PULSE_INTERVAL_MS = 60_000
 const FOCUS_PULSE_THROTTLE_MS = 5_000
 
 let pulseTimerId: ReturnType<typeof setInterval> | null = null
@@ -284,11 +324,11 @@ function resetPulseTimer() {
     pulseTimerId = null
   }
   if (review.screen !== 'review') return
-  const intervalMs =
-    review.activeView === 'overview' ? OVERVIEW_PULSE_INTERVAL_MS : STEP_PULSE_INTERVAL_MS
+  const sec = settings.inboxAutoRefreshSeconds
+  if (sec <= 0) return
   pulseTimerId = setInterval(() => {
     void review.checkForRemotePRUpdates()
-  }, intervalMs)
+  }, sec * 1000)
 }
 
 function handleWindowFocus() {
@@ -354,7 +394,7 @@ watch(
 )
 
 watch(
-  () => [review.screen, review.activeView] as const,
+  () => [review.screen, settings.inboxAutoRefreshSeconds] as const,
   () => {
     resetPulseTimer()
   },
@@ -471,7 +511,7 @@ onBeforeUnmount(() => {
 
         <main
           ref="previewScrollRef"
-          class="relative flex-1 overflow-y-auto overflow-x-hidden bg-canvas"
+          class="relative flex-1 overflow-y-auto overflow-x-hidden bg-canvas [overflow-anchor:none]"
           @wheel="cancelSmoothScroll"
           @pointerdown="cancelSmoothScroll"
         >
@@ -594,6 +634,7 @@ onBeforeUnmount(() => {
 
   <!-- Global Modals -->
   <CommandPaletteModal :open="showCommandPalette" @close="showCommandPalette = false" />
+  <GlobalSearchPalette :open="showGlobalSearch" @close="showGlobalSearch = false" />
   <ShortcutsCheatsheetModal :open="showShortcutsModal" @close="showShortcutsModal = false" />
   <SettingsModal />
   <PRLoaderModal />

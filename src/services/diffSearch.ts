@@ -1,4 +1,5 @@
-import type { DiffLine } from './diffParser'
+import type { DiffSide, PRFile } from '@/types/pr'
+import { buildDiffSegments, type DiffLine } from './diffParser'
 import type { DiffTokenPart } from './inlineDiff'
 
 export interface SearchMatchRange {
@@ -193,4 +194,46 @@ export function buildMatchSnippet(
   const before = (from > Math.min(indent, start) ? '…' : '') + content.slice(from, start)
   const after = content.slice(end, to) + (to < content.length ? '…' : '')
   return { before, match: content.slice(start, end), after }
+}
+
+export interface PRDiffSearchMatch {
+  key: string
+  filePath: string
+  line: DiffLine
+  lineNumber: number
+  side: DiffSide
+  start: number
+  end: number
+}
+
+/** Case-insensitive substring search across all files in a PR, in file/display order. */
+export function findPRDiffMatches(
+  files: readonly PRFile[],
+  query: string,
+): PRDiffSearchMatch[] {
+  const q = query.trim().toLowerCase()
+  if (!q) return []
+
+  const matches: PRDiffSearchMatch[] = []
+  for (const file of files) {
+    const segments = buildDiffSegments(file)
+    for (const segment of segments) {
+      for (const line of segment.lines) {
+        const idx = line.content.toLowerCase().indexOf(q)
+        if (idx === -1) continue
+        const lineNumber = line.newLineNumber ?? line.oldLineNumber ?? line.commentLine
+        const side: DiffSide = line.type === 'del' ? 'LEFT' : 'RIGHT'
+        matches.push({
+          key: `${file.path}:${line.key}`,
+          filePath: file.path,
+          line,
+          lineNumber,
+          side,
+          start: idx,
+          end: idx + q.length,
+        })
+      }
+    }
+  }
+  return matches
 }
