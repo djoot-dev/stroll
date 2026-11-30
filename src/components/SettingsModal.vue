@@ -925,7 +925,7 @@ async function handleResetDefaults() {
                   <div class="border-t border-border-muted pt-3">
                     <p class="text-xs font-medium text-ink">Monospace Font Family</p>
                     <p class="mt-0.5 text-[11px] text-ink-muted">
-                      Choose a locally installed monospace font for diffs and code blocks.
+                      Choose a bundled or locally installed monospace font for diffs and code blocks.
                     </p>
                     <div class="mt-2.5 grid grid-cols-2 gap-1.5 sm:grid-cols-3">
                       <button
