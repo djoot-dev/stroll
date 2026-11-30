@@ -74,12 +74,14 @@ import {
   computeFileFingerprint,
   loadDraftComments,
   loadLastReviewedSha,
+  loadOpenTabs,
   loadReadingPosition,
   loadRecentPRs,
   loadRepoPaths,
   loadViewedFiles,
   saveDraftComments,
   saveLastReviewedSha,
+  saveOpenTabs,
   saveReadingPosition,
   saveRecentPRs,
   saveRepoPaths,
@@ -89,6 +91,7 @@ import {
 import type {
   DiffSide,
   DraftComment,
+  OpenPRTab,
   PRFile,
   PRFileCommit,
   PRIssueComment,
@@ -138,7 +141,7 @@ export const useReviewStore = defineStore('review', () => {
   )
   const reviewedPaths = ref<Set<string>>(new Set())
   let fileFingerprints = new Map<string, string>()
-  const MAX_CACHED_PRS = 5
+  const MAX_CACHED_PRS = 10
   const prCache = new Map<string, PullRequestData>()
   const diskCachedKeys = ref<Set<string>>(new Set())
   const stepScrollTops = new Map<string, number>()
@@ -146,6 +149,8 @@ export const useReviewStore = defineStore('review', () => {
   const draftComments = ref<DraftComment[]>([])
   const repoPaths = ref<Record<string, string>>({})
   const recentPRs = ref<RecentPRItem[]>([])
+  const openTabs = ref<OpenPRTab[]>([])
+  const inboxPeekOpen = ref(false)
   const lastSubmitted = ref<SubmittedReviewSummary | null>(null)
 
   const isLoadingPR = ref(false)
@@ -318,14 +323,16 @@ export const useReviewStore = defineStore('review', () => {
     await settings.init()
     tourDirection.value = settings.defaultTourDirection
     ignoreWhitespace.value = settings.ignoreWhitespaceDefault
-    const [paths, recent, cachedKeys] = await Promise.all([
+    const [paths, recent, cachedKeys, savedTabs] = await Promise.all([
       loadRepoPaths(),
       loadRecentPRs(),
       listDiskPRCacheKeys(),
+      loadOpenTabs(),
     ])
     repoPaths.value = paths
     recentPRs.value = recent
     diskCachedKeys.value = new Set(cachedKeys)
+    openTabs.value = savedTabs
   }
 
   async function togglePinRecentPR(item: Pick<PRSummary, 'owner' | 'repo' | 'number'>): Promise<void> {
@@ -431,6 +438,106 @@ export const useReviewStore = defineStore('review', () => {
     }
   }
 
+  function persistOpenTabs(): void {
+    const nonMock = openTabs.value.filter((t) => !t.isMock)
+    void saveOpenTabs(nonMock)
+  }
+
+  function upsertOpenTabFromData(data: PullRequestData): void {
+    const key = `${data.owner}/${data.repo}#${data.number}`
+    const nextTab: OpenPRTab = {
+      key,
+      owner: data.owner,
+      repo: data.repo,
+      number: data.number,
+      title: data.title,
+      state: data.state,
+      isDraft: data.isDraft,
+      isMock: data.isMock,
+      hasPendingReview: draftComments.value.length > 0,
+      activeView: activeView.value,
+      stepIndex: currentStepIndex.value,
+      totalSteps: tourSteps.value.length,
+    }
+    const idx = openTabs.value.findIndex((t) => t.key === key)
+    if (idx >= 0) {
+      openTabs.value[idx] = nextTab
+    } else {
+      openTabs.value.push(nextTab)
+    }
+    persistOpenTabs()
+  }
+
+  function syncActiveTabMetadata(): void {
+    if (!pr.value || screen.value !== 'review') return
+    const key = prKey.value
+    const idx = openTabs.value.findIndex((t) => t.key === key)
+    if (idx < 0) return
+    openTabs.value[idx] = {
+      ...openTabs.value[idx],
+      title: pr.value.title,
+      state: pr.value.state,
+      isDraft: pr.value.isDraft,
+      hasPendingReview: draftComments.value.length > 0,
+      activeView: activeView.value,
+      stepIndex: currentStepIndex.value,
+      totalSteps: tourSteps.value.length,
+    }
+  }
+
+  function toggleInboxPeek(value?: boolean): void {
+    inboxPeekOpen.value = value ?? !inboxPeekOpen.value
+  }
+
+  function openPRInBackgroundTab(summary: PRSummary): void {
+    const key = prRefKey(summary)
+    if (openTabs.value.some((t) => t.key === key)) return
+    openTabs.value.push({
+      key,
+      owner: summary.owner,
+      repo: summary.repo,
+      number: summary.number,
+      title: summary.title,
+      state: 'OPEN',
+      isDraft: summary.isDraft,
+      activeView: 'overview',
+      stepIndex: 0,
+      totalSteps: summary.changedFiles,
+    })
+    persistOpenTabs()
+  }
+
+  async function switchToTab(key: string): Promise<boolean> {
+    const tab = openTabs.value.find((t) => t.key === key)
+    if (!tab) return false
+    inboxPeekOpen.value = false
+    if (key === prKey.value && screen.value === 'review') {
+      return true
+    }
+    persistReadingPosition()
+    if (tab.isMock) {
+      await loadMockPR()
+      return true
+    }
+    return loadPRByRepo(tab.owner, tab.repo, tab.number, { preferCache: true })
+  }
+
+  async function closeTab(key: string): Promise<void> {
+    const idx = openTabs.value.findIndex((t) => t.key === key)
+    if (idx < 0) return
+    const isClosingActive = key === prKey.value
+    openTabs.value.splice(idx, 1)
+    persistOpenTabs()
+
+    if (!isClosingActive) return
+    if (openTabs.value.length > 0) {
+      const nextTab = openTabs.value[Math.min(idx, openTabs.value.length - 1)]
+      await switchToTab(nextTab.key)
+    } else {
+      backToInbox()
+    }
+  }
+
   function persistReadingPosition(): void {
     if (isHydratingPR || !pr.value || pr.value.isMock) return
     const key = prKey.value
@@ -452,6 +559,7 @@ export const useReviewStore = defineStore('review', () => {
     () => {
       if (isHydratingPR || screen.value !== 'review') return
       persistReadingPosition()
+      syncActiveTabMetadata()
     },
   )
 
@@ -565,6 +673,8 @@ export const useReviewStore = defineStore('review', () => {
       }
 
       screen.value = 'review'
+      upsertOpenTabFromData(data)
+      inboxPeekOpen.value = false
     } finally {
       isHydratingPR = false
     }
@@ -903,6 +1013,8 @@ export const useReviewStore = defineStore('review', () => {
     prCache.clear()
     diskCachedKeys.value = new Set()
     stepScrollTops.clear()
+    openTabs.value = []
+    await saveOpenTabs([])
     draftComments.value = []
     reviewedPaths.value = new Set()
     tourCompleteBannerVisible.value = false
@@ -1994,6 +2106,12 @@ export const useReviewStore = defineStore('review', () => {
     draftComments,
     repoPaths,
     recentPRs,
+    openTabs,
+    inboxPeekOpen,
+    toggleInboxPeek,
+    openPRInBackgroundTab,
+    switchToTab,
+    closeTab,
     currentRepoPath,
     isLoadingPR,
     loadingPRKey,

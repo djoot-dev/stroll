@@ -1558,4 +1558,83 @@ describe('useReviewStore incremental re-review (since last review)', () => {
     expect(clearDiskPRCacheMock).toHaveBeenCalled()
     expect(freshStore.hasCachedPR('acme/stroll#202')).toBe(false)
   })
+
+  it('tracks open PR tabs, supports background tabs, switching, and closing', async () => {
+    const store = useReviewStore()
+    const auth = useAuthStore()
+    auth.pat = 'ghp_test_token'
+
+    const pr101 = {
+      ...structuredClone(MOCK_PR),
+      owner: 'acme',
+      repo: 'stroll',
+      number: 101,
+      title: 'PR 101',
+      isMock: false,
+    }
+    const pr202 = {
+      ...structuredClone(MOCK_PR),
+      owner: 'acme',
+      repo: 'stroll',
+      number: 202,
+      title: 'PR 202',
+      isMock: false,
+    }
+
+    fetchPullRequestMock.mockResolvedValueOnce(pr101)
+    await store.loadPRByRepo('acme', 'stroll', 101)
+    expect(store.openTabs.map((t) => t.key)).toEqual(['acme/stroll#101'])
+    store.goToStep(1)
+
+    store.openPRInBackgroundTab({
+      id: 'pr-202',
+      owner: 'acme',
+      repo: 'stroll',
+      number: 202,
+      title: 'PR 202',
+      url: 'https://github.com/acme/stroll/pull/202',
+      author: { login: 'alice', avatarUrl: '' },
+      updatedAt: '2026-01-01T00:00:00Z',
+      additions: 10,
+      deletions: 2,
+      changedFiles: 3,
+      isDraft: false,
+      reviewDecision: null,
+      ciState: 'SUCCESS',
+      totalCommentsCount: 0,
+      headRefName: 'feat/202',
+      isCrossRepository: false,
+    })
+    expect(store.openTabs.map((t) => t.key)).toEqual(['acme/stroll#101', 'acme/stroll#202'])
+    expect(store.prKey).toBe('acme/stroll#101')
+
+    fetchPullRequestMock.mockResolvedValueOnce(pr202)
+    await store.switchToTab('acme/stroll#202')
+    expect(store.prKey).toBe('acme/stroll#202')
+
+    // Switch back to 101 from cache and preserve reading position
+    await store.switchToTab('acme/stroll#101')
+    expect(store.prKey).toBe('acme/stroll#101')
+    expect(store.activeView).toBe('step')
+    expect(store.currentStepIndex).toBe(1)
+
+    // Close active tab -> switches to remaining tab
+    await store.closeTab('acme/stroll#101')
+    expect(store.openTabs.map((t) => t.key)).toEqual(['acme/stroll#202'])
+    expect(store.prKey).toBe('acme/stroll#202')
+
+    // Close last tab -> returns to inbox
+    await store.closeTab('acme/stroll#202')
+    expect(store.openTabs).toEqual([])
+    expect(store.screen).toBe('inbox')
+  })
+
+  it('toggles inboxPeekOpen state', () => {
+    const store = useReviewStore()
+    expect(store.inboxPeekOpen).toBe(false)
+    store.toggleInboxPeek()
+    expect(store.inboxPeekOpen).toBe(true)
+    store.toggleInboxPeek(false)
+    expect(store.inboxPeekOpen).toBe(false)
+  })
 })

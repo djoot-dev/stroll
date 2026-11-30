@@ -8,6 +8,7 @@ import type {
   DiffViewMode,
   DraftComment,
   LocalEditor,
+  OpenPRTab,
   PRFile,
   PRLocalProgress,
   PRReadingPosition,
@@ -420,4 +421,13 @@ export async function loadRecentPRs(): Promise<RecentPRItem[]> {
 
 export async function saveRecentPRs(items: RecentPRItem[]): Promise<void> {
   await setItem('recent_prs', items)
+}
+
+export async function loadOpenTabs(): Promise<OpenPRTab[]> {
+  const items = await getItem<OpenPRTab[]>('open_pr_tabs')
+  return Array.isArray(items) ? items : []
+}
+
+export async function saveOpenTabs(tabs: OpenPRTab[]): Promise<void> {
+  await setItem('open_pr_tabs', tabs)
 }

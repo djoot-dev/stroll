@@ -254,3 +254,11 @@ body.is-resizing-sidebar {
   margin-left: calc(-1 * var(--sidebar-width, 18rem));
   opacity: 0;
 }
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}

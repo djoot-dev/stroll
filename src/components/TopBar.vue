@@ -2,7 +2,6 @@
 import {
   AlertTriangle,
   ArrowDownUp,
-  ArrowLeft,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -11,6 +10,7 @@ import {
   GitMerge,
   GitPullRequestClosed,
   GitPullRequestDraft,
+  Inbox,
   KeyRound,
   Link2,
   Maximize2,
@@ -18,12 +18,14 @@ import {
   MoreHorizontal,
   PanelLeftClose,
   PanelLeftOpen,
+  Plus,
   RefreshCw,
   Search,
   Send,
   Settings,
   SkipForward,
   Sun,
+  X,
 } from '@lucide/vue'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { copyToClipboard, openExternalUrl } from '@/services/native'
@@ -34,6 +36,8 @@ import { useSettingsStore } from '@/stores/settings'
 
 const modK = formatShortcut('Mod+K')
 const modComma = formatShortcut('Mod+,')
+const modI = formatShortcut('Mod+I')
+const modW = formatShortcut('Mod+W')
 
 const emit = defineEmits<{
   (e: 'openCommandPalette'): void
@@ -141,17 +145,8 @@ function handleRefreshPR() {
 <template>
   <header class="shrink-0 border-b border-border bg-canvas-subtle">
     <div class="flex h-12 items-center justify-between gap-3 px-4">
-      <!-- Left: Back to PRs + Sidebar toggle + PR identity -->
-      <div class="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
-        <button
-          class="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-border bg-canvas px-2 py-1 text-xs text-ink-secondary transition-colors hover:bg-canvas-elevated"
-          title="Back to PR Inbox"
-          @click="review.backToInbox()"
-        >
-          <ArrowLeft class="h-3.5 w-3.5" />
-          <span class="hidden sm:inline">PRs</span>
-        </button>
-
+      <!-- Left: Sidebar toggle + Inbox Peek + Inline PR Pill Tabs -->
+      <div class="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
         <button
           class="shrink-0 rounded-lg p-1.5 text-ink-muted transition-colors hover:bg-canvas-elevated hover:text-ink"
           :aria-expanded="review.sidebarOpen"
@@ -163,13 +158,101 @@ function handleRefreshPR() {
           <PanelLeftOpen v-else class="h-4 w-4" />
         </button>
 
-        <template v-if="review.pr">
-          <span class="shrink-0 text-ink-faint">/</span>
-          <div class="flex min-w-0 items-center gap-1.5 overflow-hidden">
-            <span class="truncate text-xs font-medium text-ink-secondary">
-              {{ review.pr.owner }}/{{ review.pr.repo }}
-              <span class="text-ink-muted">#{{ review.pr.number }}</span>
+        <button
+          type="button"
+          class="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-2 py-1 text-xs font-medium transition-colors lg:px-2.5"
+          :class="
+            review.inboxPeekOpen
+              ? 'border-terra-border bg-terra-soft text-terra-text'
+              : 'border-border bg-canvas text-ink-secondary hover:bg-canvas-elevated hover:text-ink'
+          "
+          :aria-expanded="review.inboxPeekOpen"
+          :title="`Inbox Peek (${modI})`"
+          @click="review.toggleInboxPeek()"
+        >
+          <Inbox class="h-3.5 w-3.5 shrink-0" />
+          <span class="hidden lg:inline">Inbox</span>
+          <span
+            v-if="auth.requestedPRs.length > 0"
+            class="rounded-full bg-terra px-1.5 py-0.2 font-mono text-[10px] font-semibold text-white"
+          >
+            {{ auth.requestedPRs.length }}
+          </span>
+          <ChevronRight
+            class="h-3 w-3 shrink-0 transition-transform duration-150"
+            :class="{ 'rotate-90': review.inboxPeekOpen }"
+          />
+        </button>
+
+        <!-- Open PR Pill Tabs -->
+        <div
+          v-if="review.openTabs.length > 0"
+          role="tablist"
+          aria-label="Open pull requests"
+          class="flex min-w-0 items-center gap-1 overflow-x-auto no-scrollbar"
+        >
+          <div
+            v-for="(tab, index) in review.openTabs"
+            :key="tab.key"
+            role="tab"
+            :aria-selected="tab.key === review.prKey"
+            :title="`${tab.owner}/${tab.repo}#${tab.number}: ${tab.title}${index < 9 ? ` (${formatShortcut(`Mod+${index + 1}`)})` : ''}`"
+            class="group inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full border px-2 py-1 text-xs transition-colors md:gap-1.5 md:px-2.5"
+            :class="
+              tab.key === review.prKey
+                ? 'border-terra-border bg-terra-soft text-terra-text'
+                : 'border-border bg-canvas text-ink-secondary hover:bg-canvas-elevated hover:text-ink'
+            "
+            @click="review.switchToTab(tab.key)"
+          >
+            <span
+              class="h-1.5 w-1.5 shrink-0 rounded-full"
+              :class="
+                tab.state === 'MERGED'
+                  ? 'bg-plum-text'
+                  : tab.state === 'CLOSED'
+                    ? 'bg-crimson'
+                    : tab.isDraft
+                      ? 'bg-ochre-text'
+                      : 'bg-pine'
+              "
+            />
+            <span class="font-mono text-[11px] font-semibold">#{{ tab.number }}</span>
+            <span
+              v-if="tab.key === review.prKey"
+              class="hidden max-w-[130px] truncate text-[11px] text-ink xl:inline"
+            >
+              {{ tab.title }}
             </span>
+            <span
+              v-if="tab.hasPendingReview"
+              class="h-1.5 w-1.5 shrink-0 rounded-full bg-ochre-text"
+              title="Pending draft review comments"
+            />
+            <button
+              type="button"
+              class="ml-0.5 inline-flex h-4 w-4 items-center justify-center rounded-full text-ink-muted opacity-60 transition-opacity hover:bg-canvas-elevated hover:text-ink hover:opacity-100"
+              :aria-label="`Close ${tab.owner}/${tab.repo}#${tab.number}`"
+              :title="`Close tab (${modW})`"
+              @click.stop="review.closeTab(tab.key)"
+            >
+              <X class="h-3 w-3" />
+            </button>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          class="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-border bg-canvas text-ink-muted transition-colors hover:border-terra-border hover:bg-canvas-elevated hover:text-ink"
+          aria-label="Open another pull request"
+          title="Open another pull request"
+          @click="review.toggleInboxPeek(true)"
+        >
+          <Plus class="h-3.5 w-3.5" />
+        </button>
+
+        <template v-if="review.pr">
+          <div class="hidden shrink-0 items-center gap-1.5 2xl:flex">
             <span
               v-if="review.pr.isMock"
               class="shrink-0 whitespace-nowrap rounded-md border border-ochre-border bg-ochre-soft px-1.5 py-0.5 text-[10px] font-medium text-ochre-text"
@@ -191,7 +274,7 @@ function handleRefreshPR() {
               title="This pull request has merge conflicts"
             >
               <AlertTriangle class="h-3 w-3" />
-              <span class="hidden sm:inline">Conflicts</span>
+              <span>Conflicts</span>
             </span>
             <button
               v-if="!review.pr.isMock && review.pr.url"
@@ -265,7 +348,7 @@ function handleRefreshPR() {
           @click="emit('openCommandPalette')"
         >
           <Search class="h-3 w-3 shrink-0" />
-          <span class="hidden md:inline text-[11px]">Jump…</span>
+          <span class="hidden lg:inline text-[11px]">Jump…</span>
           <kbd class="rounded border border-border-muted bg-canvas-subtle px-1 font-mono text-[10px] text-ink-faint">
             {{ modK }}
           </kbd>

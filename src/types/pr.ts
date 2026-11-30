@@ -317,3 +317,18 @@ export interface PRLocalProgress {
   reviewedCount: number
   readingPosition?: PRReadingPosition
 }
+
+export interface OpenPRTab {
+  key: string
+  owner: string
+  repo: string
+  number: number
+  title: string
+  state: 'OPEN' | 'CLOSED' | 'MERGED'
+  isDraft: boolean
+  isMock?: boolean
+  hasPendingReview?: boolean
+  activeView?: 'overview' | 'step'
+  stepIndex?: number
+  totalSteps?: number
+}
