@@ -1423,4 +1423,67 @@ describe('useReviewStore incremental re-review (since last review)', () => {
     store.backToInbox()
     expect(refreshSpy).toHaveBeenCalledTimes(1)
   })
+
+  it('persists and restores per-PR reading position, customizations, and scrollTop across switches', async () => {
+    const prA = makePR({ owner: 'acme', repo: 'stroll', number: 101 })
+    const prB = makePR({ owner: 'acme', repo: 'stroll', number: 102 })
+    fetchPullRequestMock.mockResolvedValueOnce(prA).mockResolvedValueOnce(prB)
+
+    const auth = useAuthStore()
+    auth.pat = 'ghp_test_token'
+
+    const store = useReviewStore()
+    await store.loadPRByRepo('acme', 'stroll', 101)
+
+    const targetPath = store.tourSteps[2].file.path
+    const pinnedPath = store.tourSteps[4].file.path
+    store.goToFile(targetPath)
+    store.togglePinStep(pinnedPath)
+    store.setStepScrollTop(targetPath, 420)
+    expect(store.activeView).toBe('step')
+    expect(store.currentStep?.file.path).toBe(targetPath)
+
+    store.backToInbox()
+    expect(store.screen).toBe('inbox')
+
+    // Switch to another PR
+    await store.loadPRByRepo('acme', 'stroll', 102)
+    expect(store.prKey).toBe('acme/stroll#102')
+    expect(store.activeView).toBe('overview')
+
+    // Switch back to PR 101 using preferCache: should not re-fetch and should restore position
+    const fetchCallsBefore = fetchPullRequestMock.mock.calls.length
+    await store.loadPRByRepo('acme', 'stroll', 101, { preferCache: true })
+    expect(fetchPullRequestMock.mock.calls.length).toBe(fetchCallsBefore)
+    expect(store.activeView).toBe('step')
+    expect(store.tourStarted).toBe(true)
+    expect(store.currentStep?.file.path).toBe(targetPath)
+    expect(store.pinnedPaths.has(pinnedPath)).toBe(true)
+    expect(store.getStepScrollTop(targetPath)).toBe(420)
+
+    // Even in a fresh Pinia store (cold restart, no in-memory cache), storage restores position
+    setActivePinia(createPinia())
+    useAuthStore().pat = 'ghp_test_token'
+    fetchPullRequestMock.mockResolvedValueOnce(prA)
+    const freshStore = useReviewStore()
+    await freshStore.loadPRByRepo('acme', 'stroll', 101)
+    expect(freshStore.activeView).toBe('step')
+    expect(freshStore.currentStep?.file.path).toBe(targetPath)
+    expect(freshStore.pinnedPaths.has(pinnedPath)).toBe(true)
+    expect(freshStore.getStepScrollTop(targetPath)).toBe(420)
+  })
+
+  it('resumes the active PR from inbox with resumeActivePR', async () => {
+    const store = useReviewStore()
+    await store.loadMockPR()
+    store.goToStep(2)
+    const activePath = store.currentStep?.file.path
+
+    store.backToInbox()
+    expect(store.screen).toBe('inbox')
+    expect(store.resumeActivePR()).toBe(true)
+    expect(store.screen).toBe('review')
+    expect(store.activeView).toBe('step')
+    expect(store.currentStep?.file.path).toBe(activePath)
+  })
 })

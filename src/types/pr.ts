@@ -297,7 +297,23 @@ export interface RecentPRItem {
   pinned: boolean
 }
 
+export interface PRReadingPosition {
+  activeView: 'overview' | 'step'
+  filePath: string | null
+  stepIndex?: number
+  totalSteps?: number
+  scrollTop?: number
+  tourDirection?: TourDirection
+  pinnedPaths?: string[]
+  hiddenPaths?: string[]
+  customOrderPaths?: string[]
+  commitFilter?: string
+  ignoreWhitespace?: boolean
+  updatedAt: string
+}
+
 export interface PRLocalProgress {
   draftCount: number
   reviewedCount: number
+  readingPosition?: PRReadingPosition
 }

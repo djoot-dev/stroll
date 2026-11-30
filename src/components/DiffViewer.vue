@@ -1714,10 +1714,17 @@ function updateStickyHeaderState() {
   }
 }
 
+function handleStepScroll() {
+  updateStickyHeaderState()
+  if (headerScrollEl) {
+    review.setStepScrollTop(props.step.file.path, headerScrollEl.scrollTop)
+  }
+}
+
 onMounted(() => {
   if (stepHeaderRef.value) {
     headerScrollEl = getScrollParent(stepHeaderRef.value)
-    headerScrollEl.addEventListener('scroll', updateStickyHeaderState, { passive: true })
+    headerScrollEl.addEventListener('scroll', handleStepScroll, { passive: true })
     updateStickyHeaderState()
   }
 
@@ -1729,14 +1736,26 @@ onMounted(() => {
     compactHeaderResizeObserver.observe(compactHeaderRef.value)
   }
 
+  if (!review.focusedLine) {
+    const savedScrollTop = review.getStepScrollTop(props.step.file.path)
+    if (savedScrollTop > 0 && headerScrollEl) {
+      void nextTick().then(() => {
+        headerScrollEl?.scrollTo({ top: savedScrollTop })
+      })
+    }
+  }
+
   void revealFocusedLine()
 })
 
 onBeforeUnmount(() => {
+  if (headerScrollEl) {
+    review.setStepScrollTop(props.step.file.path, headerScrollEl.scrollTop)
+    headerScrollEl.removeEventListener('scroll', handleStepScroll)
+  }
   if (flashTimer) clearTimeout(flashTimer)
   if (flashLineTimer) clearTimeout(flashLineTimer)
   if (copiedTimer) clearTimeout(copiedTimer)
-  headerScrollEl?.removeEventListener('scroll', updateStickyHeaderState)
   compactHeaderResizeObserver?.disconnect()
 })
 

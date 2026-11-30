@@ -10,6 +10,7 @@ import type {
   LocalEditor,
   PRFile,
   PRLocalProgress,
+  PRReadingPosition,
   RecentPRItem,
   ReviewEvent,
   TourDirection,
@@ -337,39 +338,75 @@ export async function saveLastReviewedSha(prKey: string, sha: string | null): Pr
   await setItem('last_reviewed_shas', all)
 }
 
+let readingPositionWriteQueue: Promise<void> = Promise.resolve()
+
+export async function loadReadingPosition(prKey: string): Promise<PRReadingPosition | null> {
+  if (!prKey) return null
+  await readingPositionWriteQueue
+  const all = (await getItem<Record<string, PRReadingPosition>>('pr_reading_positions')) ?? {}
+  return all[prKey] ?? null
+}
+
+export async function saveReadingPosition(
+  prKey: string,
+  position: PRReadingPosition | null,
+): Promise<void> {
+  if (!prKey) return
+  const writeTask = readingPositionWriteQueue.then(async () => {
+    const all = (await getItem<Record<string, PRReadingPosition>>('pr_reading_positions')) ?? {}
+    if (!position) {
+      delete all[prKey]
+    } else {
+      all[prKey] = position
+    }
+    await setItem('pr_reading_positions', all)
+  })
+  readingPositionWriteQueue = writeTask.catch(() => {})
+  return writeTask
+}
+
 /**
  * Clears cached PR review progress (viewed files), pending inline draft comments,
- * saved review summary drafts, and last-reviewed commit SHAs while keeping PAT,
- * settings, and linked repos intact.
+ * saved review summary drafts, last-reviewed commit SHAs, and reading positions
+ * while keeping PAT, settings, and linked repos intact.
  */
 export async function clearReviewCache(): Promise<void> {
-  await viewedFilesWriteQueue
+  await Promise.all([viewedFilesWriteQueue, readingPositionWriteQueue])
   await Promise.all([
     deleteItem('draft_comments'),
     deleteItem('viewed_files'),
     deleteItem('review_summary_drafts'),
     deleteItem('last_reviewed_shas'),
+    deleteItem('pr_reading_positions'),
   ])
 }
 
 export async function loadAllPRProgress(): Promise<Record<string, PRLocalProgress>> {
-  await viewedFilesWriteQueue
-  const [allDrafts, allViewed] = await Promise.all([
+  await Promise.all([viewedFilesWriteQueue, readingPositionWriteQueue])
+  const [allDrafts, allViewed, allPositions] = await Promise.all([
     getItem<Record<string, DraftComment[]>>('draft_comments'),
     getItem<Record<string, ViewedFilesMap>>('viewed_files'),
+    getItem<Record<string, PRReadingPosition>>('pr_reading_positions'),
   ])
 
   const progress: Record<string, PRLocalProgress> = {}
   const keys = new Set([
     ...Object.keys(allDrafts ?? {}),
     ...Object.keys(allViewed ?? {}),
+    ...Object.keys(allPositions ?? {}),
   ])
 
   for (const key of keys) {
     const draftCount = allDrafts?.[key]?.length ?? 0
     const reviewedCount = Object.keys(allViewed?.[key] ?? {}).length
-    if (draftCount > 0 || reviewedCount > 0) {
-      progress[key] = { draftCount, reviewedCount }
+    const pos = allPositions?.[key]
+    const hasStepPosition = Boolean(pos && pos.activeView === 'step' && pos.filePath)
+    if (draftCount > 0 || reviewedCount > 0 || hasStepPosition) {
+      progress[key] = {
+        draftCount,
+        reviewedCount,
+        ...(hasStepPosition ? { readingPosition: pos } : {}),
+      }
     }
   }
 
