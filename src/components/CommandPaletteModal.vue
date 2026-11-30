@@ -144,6 +144,20 @@ const actionItems = computed<PaletteItem[]>(() => {
     },
   })
 
+  for (const recent of review.recentPRs) {
+    const s = recent.summary
+    const refKey = `${s.owner}/${s.repo}#${s.number}`
+    if (review.prKey === refKey && review.screen === 'review') continue
+    const cachedHint = review.hasCachedPR(refKey) ? 'Instant switch · ' : ''
+    actions.push({
+      id: `switch-pr:${refKey}`,
+      kind: 'action',
+      title: `Switch to PR: ${refKey}`,
+      subtitle: `${cachedHint}${s.title}`,
+      run: () => void review.loadPRByRepo(s.owner, s.repo, s.number, { preferCache: true }),
+    })
+  }
+
   actions.push({
     id: 'action:open-settings',
     kind: 'action',

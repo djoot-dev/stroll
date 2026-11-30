@@ -1,6 +1,7 @@
 import type {
   PRInboxSortOption,
   PRLocalProgress,
+  PRReadingPosition,
   PRSummary,
   PullRequestData,
   RecentPRItem,
@@ -178,4 +179,16 @@ export function formatLocalProgressBadge(
   }
 
   return { draftLabel, reviewLabel }
+}
+
+export function formatResumePositionLabel(
+  pos: PRReadingPosition | undefined,
+): string | null {
+  if (!pos || pos.activeView !== 'step' || !pos.filePath) return null
+  const basename = pos.filePath.split('/').pop() || pos.filePath
+  if (pos.stepIndex !== undefined && pos.totalSteps && pos.totalSteps > 0) {
+    const stepNum = Math.min(pos.stepIndex + 1, pos.totalSteps)
+    return `Step ${stepNum}/${pos.totalSteps} · ${basename}`
+  }
+  return `Resume ${basename}`
 }

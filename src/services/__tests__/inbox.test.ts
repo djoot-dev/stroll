@@ -6,6 +6,7 @@ import {
   extractInboxRepos,
   filterAndSortInboxPRs,
   formatLocalProgressBadge,
+  formatResumePositionLabel,
   recordRecentPR,
   removeRecentPR,
   summarizePullRequest,
@@ -204,5 +205,32 @@ describe('recent/pinned PRs & local progress formatting', () => {
       draftLabel: '3 drafts',
       reviewLabel: '10/10 files reviewed',
     })
+  })
+
+  it('formats saved reading position resume labels', () => {
+    expect(formatResumePositionLabel(undefined)).toBeNull()
+    expect(
+      formatResumePositionLabel({
+        activeView: 'overview',
+        filePath: 'src/auth.ts',
+        updatedAt: '2026-11-30T20:00:00Z',
+      }),
+    ).toBeNull()
+    expect(
+      formatResumePositionLabel({
+        activeView: 'step',
+        filePath: 'src/stores/review.ts',
+        stepIndex: 3,
+        totalSteps: 12,
+        updatedAt: '2026-11-30T20:00:00Z',
+      }),
+    ).toBe('Step 4/12 · review.ts')
+    expect(
+      formatResumePositionLabel({
+        activeView: 'step',
+        filePath: 'README.md',
+        updatedAt: '2026-11-30T20:00:00Z',
+      }),
+    ).toBe('Resume README.md')
   })
 })

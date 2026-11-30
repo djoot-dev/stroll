@@ -3,6 +3,7 @@ import {
   AlertCircle,
   ArrowRight,
   ArrowUpDown,
+  Bookmark,
   Check,
   CheckCheck,
   CheckCircle2,
@@ -34,6 +35,7 @@ import {
   extractInboxRepos,
   filterAndSortInboxPRs,
   formatLocalProgressBadge,
+  formatResumePositionLabel,
   prRefKey,
 } from '@/services/inbox'
 import { checkoutKey, localBranchForPR, type CheckoutTarget } from '@/services/localCheckout'
@@ -126,7 +128,11 @@ async function refreshLocalProgress() {
 }
 
 function localProgressFor(item: PRSummary) {
-  return formatLocalProgressBadge(prProgress.value[prRefKey(item)], item.changedFiles)
+  const progress = prProgress.value[prRefKey(item)]
+  return {
+    ...formatLocalProgressBadge(progress, item.changedFiles),
+    resumeLabel: formatResumePositionLabel(progress?.readingPosition),
+  }
 }
 
 function setCardRef(index: number, el: unknown) {
@@ -332,7 +338,7 @@ async function copyPRLink(item: PRSummary) {
 
 function openInboxItem(item: PRSummary) {
   if (review.isLoadingPR) return
-  void review.loadPRByRepo(item.owner, item.repo, item.number)
+  void review.loadPRByRepo(item.owner, item.repo, item.number, { preferCache: true })
 }
 
 function checkoutTargetFor(item: PRSummary): CheckoutTarget {
@@ -452,6 +458,17 @@ onBeforeUnmount(() => {
         </div>
 
         <div class="flex items-center gap-2">
+          <button
+            v-if="review.pr"
+            type="button"
+            class="inline-flex items-center gap-1.5 rounded-lg border border-terra-border bg-terra-soft/70 px-3 py-1.5 text-xs font-medium text-terra-text transition-colors hover:bg-terra-soft"
+            :title="`Return to ${review.prKey}`"
+            @click="review.resumeActivePR()"
+          >
+            <Bookmark class="h-3.5 w-3.5" />
+            <span>Resume #{{ review.pr.number }}</span>
+          </button>
+
           <button
             v-if="auth.isAuthenticated || auth.pat"
             class="inline-flex items-center gap-1.5 rounded-lg border border-border bg-canvas px-3 py-1.5 text-xs text-ink-secondary transition-colors hover:bg-canvas-elevated disabled:opacity-50"
@@ -613,6 +630,15 @@ onBeforeUnmount(() => {
                   >
                     <CheckCheck class="h-2.5 w-2.5" />
                     <span>{{ localProgressFor(entry.summary).reviewLabel }}</span>
+                  </span>
+
+                  <span
+                    v-if="localProgressFor(entry.summary).resumeLabel"
+                    class="inline-flex items-center gap-1 rounded-full border border-terra-border bg-terra-soft/70 px-1.5 py-0.5 text-[10px] font-medium text-terra-text"
+                    title="Saved reading position"
+                  >
+                    <Bookmark class="h-2.5 w-2.5" />
+                    <span>{{ localProgressFor(entry.summary).resumeLabel }}</span>
                   </span>
                 </div>
                 <div class="truncate text-xs font-medium text-ink">
@@ -1055,6 +1081,16 @@ onBeforeUnmount(() => {
                     >
                       <CheckCheck class="h-2.5 w-2.5" />
                       <span>{{ localProgressFor(item).reviewLabel }}</span>
+                    </span>
+
+                    <!-- Saved reading position badge -->
+                    <span
+                      v-if="localProgressFor(item).resumeLabel"
+                      class="inline-flex items-center gap-1 rounded-full border border-terra-border bg-terra-soft/70 px-1.5 py-0.5 text-[10px] font-medium text-terra-text"
+                      title="Saved reading position"
+                    >
+                      <Bookmark class="h-2.5 w-2.5" />
+                      <span>{{ localProgressFor(item).resumeLabel }}</span>
                     </span>
                   </div>
                   <div class="truncate text-sm font-medium text-ink">

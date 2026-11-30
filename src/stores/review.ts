@@ -68,11 +68,13 @@ import {
   computeFileFingerprint,
   loadDraftComments,
   loadLastReviewedSha,
+  loadReadingPosition,
   loadRecentPRs,
   loadRepoPaths,
   loadViewedFiles,
   saveDraftComments,
   saveLastReviewedSha,
+  saveReadingPosition,
   saveRecentPRs,
   saveRepoPaths,
   saveViewedFiles,
@@ -85,6 +87,7 @@ import type {
   PRFileCommit,
   PRIssueComment,
   PRMergeMethod,
+  PRReadingPosition,
   PRSummary,
   PullRequestData,
   ReactionContent,
@@ -129,6 +132,10 @@ export const useReviewStore = defineStore('review', () => {
   )
   const reviewedPaths = ref<Set<string>>(new Set())
   let fileFingerprints = new Map<string, string>()
+  const MAX_CACHED_PRS = 5
+  const prCache = new Map<string, PullRequestData>()
+  const stepScrollTops = new Map<string, number>()
+  let isHydratingPR = false
   const draftComments = ref<DraftComment[]>([])
   const repoPaths = ref<Record<string, string>>({})
   const recentPRs = ref<RecentPRItem[]>([])
@@ -339,70 +346,205 @@ export const useReviewStore = defineStore('review', () => {
     await saveRepoPaths(repoPaths.value)
   }
 
+  function cachePR(key: string, data: PullRequestData): void {
+    if (data.isMock) return
+    if (prCache.has(key)) prCache.delete(key)
+    prCache.set(key, data)
+    while (prCache.size > MAX_CACHED_PRS) {
+      const oldestKey = prCache.keys().next().value
+      if (!oldestKey) break
+      prCache.delete(oldestKey)
+    }
+  }
+
+  function hasCachedPR(key: string): boolean {
+    return prCache.has(key)
+  }
+
+  function setStepScrollTop(filePath: string, scrollTop: number): void {
+    if (!pr.value || !filePath) return
+    stepScrollTops.set(`${prKey.value}::${filePath}`, Math.max(0, Math.round(scrollTop)))
+  }
+
+  function getStepScrollTop(filePath: string): number {
+    if (!pr.value || !filePath) return 0
+    return stepScrollTops.get(`${prKey.value}::${filePath}`) ?? 0
+  }
+
+  function buildCurrentReadingPosition(): PRReadingPosition | null {
+    if (!pr.value) return null
+    const settings = useSettingsStore()
+    const hasCustomizations =
+      pinnedPaths.value.size > 0 ||
+      hiddenPaths.value.size > 0 ||
+      customOrderPaths.value.length > 0 ||
+      commitFilter.value !== 'all' ||
+      ignoreWhitespace.value !== settings.ignoreWhitespaceDefault
+
+    if (activeView.value !== 'step' && !hasCustomizations) {
+      return null
+    }
+
+    const activePath = currentStep.value?.file.path ?? null
+    const scrollTop = activePath ? stepScrollTops.get(`${prKey.value}::${activePath}`) : undefined
+    return {
+      activeView: activeView.value,
+      filePath: activePath,
+      stepIndex: currentStepIndex.value,
+      totalSteps: tourSteps.value.length,
+      ...(scrollTop && scrollTop > 0 ? { scrollTop } : {}),
+      tourDirection: tourDirection.value,
+      ...(pinnedPaths.value.size > 0 ? { pinnedPaths: Array.from(pinnedPaths.value) } : {}),
+      ...(hiddenPaths.value.size > 0 ? { hiddenPaths: Array.from(hiddenPaths.value) } : {}),
+      ...(customOrderPaths.value.length > 0
+        ? { customOrderPaths: [...customOrderPaths.value] }
+        : {}),
+      ...(commitFilter.value !== 'all' ? { commitFilter: commitFilter.value } : {}),
+      ...(ignoreWhitespace.value !== settings.ignoreWhitespaceDefault
+        ? { ignoreWhitespace: ignoreWhitespace.value }
+        : {}),
+      updatedAt: new Date().toISOString(),
+    }
+  }
+
+  function persistReadingPosition(): void {
+    if (isHydratingPR || !pr.value || pr.value.isMock) return
+    const key = prKey.value
+    if (!key) return
+    void saveReadingPosition(key, buildCurrentReadingPosition())
+  }
+
+  watch(
+    [
+      activeView,
+      currentStepIndex,
+      tourDirection,
+      pinnedPaths,
+      hiddenPaths,
+      customOrderPaths,
+      ignoreWhitespace,
+      commitFilter,
+    ],
+    () => {
+      if (isHydratingPR || screen.value !== 'review') return
+      persistReadingPosition()
+    },
+  )
+
   async function activatePR(data: PullRequestData): Promise<void> {
     const settings = useSettingsStore()
-    pr.value = data
-    activeView.value = 'overview'
-    currentStepIndex.value = 0
-    tourStarted.value = false
-    commitFilter.value = 'all'
-    filteredFiles.value = null
-    recordedLastReviewedSha.value = null
-    sinceLastReviewPaths.value = null
-    pinnedPaths.value = new Set()
-    hiddenPaths.value = new Set()
-    customOrderPaths.value = []
-    reviewedPaths.value = new Set()
-    tourCompleteBannerVisible.value = false
-    fileFingerprints = new Map(
-      data.files.map((file) => [file.path, computeFileFingerprint(file)]),
-    )
-    sidebarOpen.value = settings.sidebarDefaultOpen
-    ignoreWhitespace.value = settings.ignoreWhitespaceDefault
-    prHasRemoteUpdates.value = false
-    remoteUpdateSummary.value = null
-    pulseBaseline = baselineFromPR(data)
-    latestPulse = null
-    refreshError.value = null
-    submitError.value = null
-    submitSuccessMessage.value = null
-    const key = `${data.owner}/${data.repo}#${data.number}`
-    const [savedDrafts, savedViewed, savedLastReviewedSha] = await Promise.all([
-      loadDraftComments(key),
-      loadViewedFiles(key),
-      loadLastReviewedSha(key),
-    ])
-    draftComments.value = savedDrafts
-    recordedLastReviewedSha.value = savedLastReviewedSha
+    isHydratingPR = true
+    try {
+      pr.value = data
+      activeView.value = 'overview'
+      currentStepIndex.value = 0
+      tourStarted.value = false
+      commitFilter.value = 'all'
+      filteredFiles.value = null
+      recordedLastReviewedSha.value = null
+      sinceLastReviewPaths.value = null
+      pinnedPaths.value = new Set()
+      hiddenPaths.value = new Set()
+      customOrderPaths.value = []
+      reviewedPaths.value = new Set()
+      tourCompleteBannerVisible.value = false
+      fileFingerprints = new Map(
+        data.files.map((file) => [file.path, computeFileFingerprint(file)]),
+      )
+      sidebarOpen.value = settings.sidebarDefaultOpen
+      ignoreWhitespace.value = settings.ignoreWhitespaceDefault
+      prHasRemoteUpdates.value = false
+      remoteUpdateSummary.value = null
+      pulseBaseline = baselineFromPR(data)
+      latestPulse = null
+      refreshError.value = null
+      submitError.value = null
+      submitSuccessMessage.value = null
+      const key = `${data.owner}/${data.repo}#${data.number}`
+      const [savedDrafts, savedViewed, savedLastReviewedSha, savedPosition] = await Promise.all([
+        loadDraftComments(key),
+        loadViewedFiles(key),
+        loadLastReviewedSha(key),
+        data.isMock ? Promise.resolve(null) : loadReadingPosition(key),
+      ])
+      draftComments.value = savedDrafts
+      recordedLastReviewedSha.value = savedLastReviewedSha
 
-    const restoredPaths = new Set<string>()
-    const validViewed: ViewedFilesMap = {}
-    for (const file of data.files) {
-      const fingerprint = fileFingerprints.get(file.path) ?? computeFileFingerprint(file)
-      const isViewed =
-        file.viewerViewedState !== undefined
-          ? file.viewerViewedState === 'VIEWED'
-          : savedViewed[file.path] === fingerprint
-      if (isViewed) {
-        restoredPaths.add(file.path)
-        validViewed[file.path] = fingerprint
+      const restoredPaths = new Set<string>()
+      const validViewed: ViewedFilesMap = {}
+      for (const file of data.files) {
+        const fingerprint = fileFingerprints.get(file.path) ?? computeFileFingerprint(file)
+        const isViewed =
+          file.viewerViewedState !== undefined
+            ? file.viewerViewedState === 'VIEWED'
+            : savedViewed[file.path] === fingerprint
+        if (isViewed) {
+          restoredPaths.add(file.path)
+          validViewed[file.path] = fingerprint
+        }
       }
-    }
-    reviewedPaths.value = restoredPaths
+      reviewedPaths.value = restoredPaths
 
-    if (Object.keys(validViewed).length !== Object.keys(savedViewed).length) {
-      await saveViewedFiles(key, validViewed)
-    }
+      if (Object.keys(validViewed).length !== Object.keys(savedViewed).length) {
+        await saveViewedFiles(key, validViewed)
+      }
 
-    if (!data.isMock) {
-      recentPRs.value = recordRecentPR(recentPRs.value, summarizePullRequest(data))
-      await saveRecentPRs(recentPRs.value)
-    }
+      if (savedPosition) {
+        const validFilePaths = new Set(data.files.map((f) => f.path))
+        if (savedPosition.tourDirection) {
+          tourDirection.value = savedPosition.tourDirection
+        }
+        if (savedPosition.pinnedPaths?.length) {
+          pinnedPaths.value = new Set(savedPosition.pinnedPaths.filter((p) => validFilePaths.has(p)))
+        }
+        if (savedPosition.hiddenPaths?.length) {
+          hiddenPaths.value = new Set(savedPosition.hiddenPaths.filter((p) => validFilePaths.has(p)))
+        }
+        if (savedPosition.customOrderPaths?.length) {
+          customOrderPaths.value = savedPosition.customOrderPaths.filter((p) => validFilePaths.has(p))
+        }
+        if (savedPosition.ignoreWhitespace !== undefined) {
+          ignoreWhitespace.value = savedPosition.ignoreWhitespace
+        }
 
-    screen.value = 'review'
+        if (savedPosition.activeView === 'step' && tourSteps.value.length > 0) {
+          const targetIdx = savedPosition.filePath
+            ? tourSteps.value.findIndex((s) => s.file.path === savedPosition.filePath)
+            : -1
+          if (targetIdx >= 0) {
+            currentStepIndex.value = targetIdx
+            activeView.value = 'step'
+            tourStarted.value = true
+            if (savedPosition.scrollTop && savedPosition.filePath) {
+              stepScrollTops.set(`${key}::${savedPosition.filePath}`, savedPosition.scrollTop)
+            }
+          } else {
+            const firstUnreviewed = tourSteps.value.findIndex(
+              (s) => !restoredPaths.has(s.file.path),
+            )
+            if (firstUnreviewed >= 0) {
+              currentStepIndex.value = firstUnreviewed
+              activeView.value = 'step'
+              tourStarted.value = true
+            }
+          }
+        }
+      }
+
+      if (!data.isMock) {
+        cachePR(key, data)
+        recentPRs.value = recordRecentPR(recentPRs.value, summarizePullRequest(data))
+        await saveRecentPRs(recentPRs.value)
+      }
+
+      screen.value = 'review'
+    } finally {
+      isHydratingPR = false
+    }
   }
 
   function backToInbox(): void {
+    persistReadingPosition()
     showFinishModal.value = false
     zenMode.value = false
     prError.value = null
@@ -412,6 +554,16 @@ export const useReviewStore = defineStore('review', () => {
     if (auth.isAuthenticated && !auth.isLoading) {
       void auth.refreshRequestedPRs()
     }
+  }
+
+  function resumeActivePR(): boolean {
+    if (!pr.value) return false
+    prError.value = null
+    screen.value = 'review'
+    if (!pr.value.isMock) {
+      void checkForRemotePRUpdates()
+    }
+    return true
   }
 
   function toggleZenMode(value?: boolean): void {
@@ -434,7 +586,12 @@ export const useReviewStore = defineStore('review', () => {
     return loadPRByRepo(parsed.owner, parsed.repo, parsed.number)
   }
 
-  async function loadPRByRepo(owner: string, repo: string, number: number): Promise<boolean> {
+  async function loadPRByRepo(
+    owner: string,
+    repo: string,
+    number: number,
+    options?: { preferCache?: boolean },
+  ): Promise<boolean> {
     if (isLoadingPR.value) return false
     const auth = useAuthStore()
     const settings = useSettingsStore()
@@ -444,9 +601,20 @@ export const useReviewStore = defineStore('review', () => {
       return false
     }
 
+    const key = `${owner}/${repo}#${number}`
+    if (options?.preferCache && prCache.has(key)) {
+      const cached = prCache.get(key)!
+      cachePR(key, cached)
+      prError.value = null
+      await activatePR(cached)
+      showLoaderModal.value = false
+      void checkForRemotePRUpdates()
+      return true
+    }
+
     const token = ++loadRequestToken
     isLoadingPR.value = true
-    loadingPRKey.value = `${owner}/${repo}#${number}`
+    loadingPRKey.value = key
     prError.value = null
     try {
       const localRepoPath = repoPaths.value[`${owner}/${repo}`] ?? null
@@ -570,6 +738,7 @@ export const useReviewStore = defineStore('review', () => {
       reviewedPaths.value = restoredPaths
 
       const key = `${data.owner}/${data.repo}#${data.number}`
+      cachePR(key, data)
       await saveViewedFiles(key, validViewed)
 
       if (activePath) {
@@ -693,6 +862,8 @@ export const useReviewStore = defineStore('review', () => {
 
   async function clearAllCachedReviewData(): Promise<void> {
     await clearReviewCache()
+    prCache.clear()
+    stepScrollTops.clear()
     draftComments.value = []
     reviewedPaths.value = new Set()
     tourCompleteBannerVisible.value = false
@@ -1237,6 +1408,7 @@ export const useReviewStore = defineStore('review', () => {
       const count = draftComments.value.length
       draftComments.value = []
       await saveDraftComments(prKey.value, [])
+      await saveReadingPosition(prKey.value, null)
       pr.value.pendingReviewId = null
       await markHeadReviewed()
       lastSubmitted.value = {
@@ -1835,6 +2007,10 @@ export const useReviewStore = defineStore('review', () => {
     checkForRemotePRUpdates,
     dismissRemoteUpdates,
     backToInbox,
+    resumeActivePR,
+    hasCachedPR,
+    setStepScrollTop,
+    getStepScrollTop,
     setTourDirection,
     openOverview,
     toggleOverview,
