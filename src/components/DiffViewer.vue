@@ -816,7 +816,7 @@ async function closeDiffSearch(mode: 'confirm' | 'dismiss' | 'cancel') {
 }
 
 function handleDiffKeydown(e: KeyboardEvent) {
-  if (isModKey(e) && !e.altKey && e.key.toLowerCase() === 'f') {
+  if (isModKey(e) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'f') {
     e.preventDefault()
     openDiffSearch()
   }

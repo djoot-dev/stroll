@@ -606,9 +606,9 @@ async function handleResetDefaults() {
                 <div class="rounded-xl border border-border bg-canvas/60 p-4">
                   <div class="flex flex-wrap items-center justify-between gap-3">
                     <div>
-                      <p class="text-xs font-medium text-ink">Inbox Auto-Refresh</p>
+                      <p class="text-xs font-medium text-ink">Auto-Refresh</p>
                       <p class="mt-0.5 text-[11px] text-ink-muted">
-                        Automatically poll GitHub for pending review requests while on the Inbox screen.
+                        Automatically poll GitHub for pending review requests and active Pull Request updates.
                       </p>
                     </div>
                     <div class="inline-flex rounded-xl border border-border bg-canvas-inset p-0.5">

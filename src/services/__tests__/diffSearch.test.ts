@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import type { PRFile } from '@/types/pr'
 import type { DiffLine } from '../diffParser'
 import type { DiffTokenPart } from '../inlineDiff'
 import {
@@ -7,6 +8,7 @@ import {
   computeCenteredRevealDelta,
   findDiffMatches,
   findLineMatchRanges,
+  findPRDiffMatches,
   pickStartMatchIndex,
 } from '../diffSearch'
 
@@ -174,5 +176,48 @@ describe('applySearchMatchRanges', () => {
       { text: '.', m: true, s: false, e: false },
       { text: 'bar', m: true, s: false, e: true },
     ])
+  })
+})
+
+function makePRFile(path: string, patch: string, headContent: string | null = null): PRFile {
+  return {
+    path,
+    language: 'typescript',
+    status: 'modified',
+    additions: 1,
+    deletions: 1,
+    patch,
+    baseContent: null,
+    headContent,
+    isBinary: false,
+    isGenerated: false,
+  }
+}
+
+describe('findPRDiffMatches', () => {
+  it('finds case-insensitive matches across multiple PR files with line number and side', () => {
+    const files: PRFile[] = [
+      makePRFile(
+        'src/alpha.ts',
+        '@@ -1,3 +1,3 @@\n const a = 1\n-const targetOld = true\n+const targetNew = true\n const b = 2',
+      ),
+      makePRFile(
+        'src/beta.ts',
+        '@@ -10,2 +10,2 @@\n export function helper() {\n+  return TARGET_VALUE\n }',
+      ),
+    ]
+
+    const matches = findPRDiffMatches(files, 'target')
+    expect(matches).toHaveLength(3)
+    expect(matches.map((m) => [m.filePath, m.lineNumber, m.side, m.line.type])).toEqual([
+      ['src/alpha.ts', 2, 'LEFT', 'del'],
+      ['src/alpha.ts', 2, 'RIGHT', 'add'],
+      ['src/beta.ts', 11, 'RIGHT', 'add'],
+    ])
+  })
+
+  it('returns empty array for blank query', () => {
+    const files: PRFile[] = [makePRFile('src/a.ts', '@@ -1,1 +1,1 @@\n+hello')]
+    expect(findPRDiffMatches(files, '   ')).toEqual([])
   })
 })

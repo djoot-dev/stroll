@@ -106,6 +106,7 @@ export function getShortcutGroups(isMac = isMacPlatform()): ShortcutGroup[] {
       title: 'Diff, Search & Comments',
       items: [
         { keys: [formatShortcut('Mod+F', isMac)], description: 'Search within current file diff' },
+        { keys: [formatShortcut('Mod+Shift+F', isMac)], description: 'Search across all files in PR' },
         { keys: [formatShortcut('Shift+Enter', isMac)], description: 'Previous match in diff search' },
         {
           keys: [formatShortcut('Mod+K', isMac)],
