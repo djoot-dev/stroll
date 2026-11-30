@@ -9,7 +9,6 @@ import {
   Pencil,
   Quote,
   RotateCcw,
-  Trash2,
 } from '@lucide/vue'
 import { computed, nextTick, ref } from 'vue'
 import { appendQuoteToDraft, getCommentQuoteText } from '@/services/quoteReply'
@@ -18,6 +17,8 @@ import { extractSuggestionBlocks } from '@/services/suggestions'
 import { useAuthStore } from '@/stores/auth'
 import { useReviewStore } from '@/stores/review'
 import type { ReviewThread } from '@/types/pr'
+import CommentEditForm from './CommentEditForm.vue'
+import ConfirmDeleteButton from './ConfirmDeleteButton.vue'
 import MarkdownContent from './MarkdownContent.vue'
 import MarkdownEditor from './MarkdownEditor.vue'
 import ReactionBar from './ReactionBar.vue'
@@ -63,10 +64,8 @@ function handleQuoteComment(commentId: string, fullBody: string) {
 }
 const isTogglingResolve = ref(false)
 const editingCommentId = ref<string | null>(null)
-const editBody = ref('')
 const isSavingEdit = ref(false)
 const deletingCommentId = ref<string | null>(null)
-const confirmDeleteCommentId = ref<string | null>(null)
 const error = ref<string | null>(null)
 const collapsed = ref(props.thread.isResolved || props.thread.isOutdated)
 const applyingSuggestionKey = ref<string | null>(null)
@@ -109,20 +108,18 @@ function canModifyComment(authorLogin: string): boolean {
   return Boolean(auth.viewer?.login && auth.viewer.login === authorLogin)
 }
 
-function startEdit(commentId: string, body: string) {
+function startEdit(commentId: string) {
   editingCommentId.value = commentId
-  editBody.value = body
   error.value = null
 }
 
-async function handleSaveEdit(commentId: string) {
-  if (!editBody.value.trim() || isSavingEdit.value) return
+async function handleSaveEdit(commentId: string, body: string) {
+  if (!body.trim() || isSavingEdit.value) return
   isSavingEdit.value = true
   error.value = null
   try {
-    await review.editReviewComment(props.thread.id, commentId, editBody.value)
+    await review.editReviewComment(props.thread.id, commentId, body)
     editingCommentId.value = null
-    editBody.value = ''
   } catch (err) {
     error.value = err instanceof Error ? err.message : 'Failed to update comment'
   } finally {
@@ -279,81 +276,25 @@ async function handleToggleResolve() {
                 type="button"
                 title="Edit comment"
                 class="rounded p-0.5 text-ink-faint transition-colors hover:bg-canvas-elevated hover:text-ink"
-                @click="startEdit(comment.id, comment.body)"
+                @click="startEdit(comment.id)"
               >
                 <Pencil class="h-3 w-3" />
               </button>
-              <template v-if="confirmDeleteCommentId === comment.id">
-                <span class="text-[10.5px] text-crimson-text">Delete?</span>
-                <button
-                  type="button"
-                  class="rounded bg-crimson px-1.5 py-0.5 text-[10px] font-semibold text-white hover:opacity-90 disabled:opacity-40"
-                  :disabled="deletingCommentId === comment.id"
-                  @click="
-                    confirmDeleteCommentId = null;
-                    handleDeleteComment(comment.id)
-                  "
-                >
-                  Confirm
-                </button>
-                <button
-                  type="button"
-                  class="rounded border border-border bg-canvas px-1.5 py-0.5 text-[10px] text-ink-secondary hover:bg-canvas-elevated"
-                  @click="confirmDeleteCommentId = null"
-                >
-                  Cancel
-                </button>
-              </template>
-              <button
-                v-else
-                type="button"
-                title="Delete comment"
-                aria-label="Delete comment"
-                class="rounded p-0.5 text-ink-faint transition-colors hover:bg-crimson-soft hover:text-crimson-text disabled:opacity-40"
-                :disabled="deletingCommentId === comment.id"
-                :aria-busy="deletingCommentId === comment.id"
-                @click="confirmDeleteCommentId = comment.id"
-              >
-                <Loader2 v-if="deletingCommentId === comment.id" class="h-3 w-3 animate-spin" />
-                <Trash2 v-else class="h-3 w-3" />
-              </button>
+              <ConfirmDeleteButton
+                :deleting="deletingCommentId === comment.id"
+                @confirm="handleDeleteComment(comment.id)"
+              />
             </template>
           </div>
         </div>
 
         <div v-if="editingCommentId === comment.id" class="pt-1">
-          <MarkdownEditor
-            v-model="editBody"
-            :rows="3"
-            autofocus
-            @submit="handleSaveEdit(comment.id)"
+          <CommentEditForm
+            :initial-body="comment.body"
+            :saving="isSavingEdit"
+            @save="(body) => handleSaveEdit(comment.id, body)"
             @cancel="editingCommentId = null"
-          >
-            <template #footer>
-              <div class="flex items-center justify-between gap-2">
-                <span class="text-[10.5px] text-ink-faint">{{ modEnter }} to save · Esc to cancel</span>
-                <div class="flex items-center gap-2">
-                  <button
-                    type="button"
-                    class="rounded-lg border border-border bg-canvas px-2.5 py-1 text-[11px] text-ink-secondary hover:bg-canvas-elevated"
-                    @click="editingCommentId = null"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="button"
-                    class="inline-flex items-center gap-1 rounded-lg bg-terra px-3 py-1 text-[11px] font-semibold text-white hover:bg-terra-hover disabled:opacity-40"
-                    :disabled="isSavingEdit || !editBody.trim()"
-                    :aria-busy="isSavingEdit"
-                    @click="handleSaveEdit(comment.id)"
-                  >
-                    <Loader2 v-if="isSavingEdit" class="h-3 w-3 animate-spin" />
-                    <span>Save</span>
-                  </button>
-                </div>
-              </div>
-            </template>
-          </MarkdownEditor>
+          />
         </div>
         <template v-else>
           <div :ref="(el) => setCommentBodyRef(comment.id, el)">

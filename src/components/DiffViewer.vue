@@ -87,6 +87,7 @@ import { useSettingsStore } from '@/stores/settings'
 import type { DiffSide, DraftComment, ReviewThread, TourStep } from '@/types/pr'
 import CodeHoverPopover from './CodeHoverPopover.vue'
 import CommentComposer from './CommentComposer.vue'
+import DiffCommentPullout from './DiffCommentPullout.vue'
 import DiffSearchPalette from './DiffSearchPalette.vue'
 import FileCommitsBar from './FileCommitsBar.vue'
 import ImageDiffViewer from './ImageDiffViewer.vue'
@@ -1066,6 +1067,63 @@ const fileLevelDrafts = computed<DraftComment[]>(() =>
   ),
 )
 
+const allFileThreadsForPullout = computed<ReviewThread[]>(() => [
+  ...allFileLevelThreads.value,
+  ...fileThreads.value,
+])
+
+const allFileDraftsForPullout = computed<DraftComment[]>(() => [
+  ...fileLevelDrafts.value,
+  ...fileDrafts.value,
+])
+
+const totalFileCommentCount = computed(
+  () => allFileThreadsForPullout.value.length + allFileDraftsForPullout.value.length,
+)
+
+const commentPulloutOpen = ref(false)
+const viewerRootRef = ref<HTMLElement | null>(null)
+const isPulloutOverlay = ref(true)
+const pulloutTop = ref(0)
+const pulloutHeight = ref(0)
+const PULLOUT_WIDTH_PX = 320
+let pulloutResizeObserver: ResizeObserver | null = null
+
+function updatePulloutLayout() {
+  const rootEl = viewerRootRef.value
+  if (!rootEl) return
+  const mainEl = rootEl.closest('main')
+  const viewerRect = rootEl.getBoundingClientRect()
+  if (mainEl) {
+    const mainRect = mainEl.getBoundingClientRect()
+    pulloutTop.value = mainRect.top
+    pulloutHeight.value = mainRect.height
+    const rightMargin = mainRect.right - viewerRect.right
+    isPulloutOverlay.value = rightMargin < PULLOUT_WIDTH_PX + 12
+  } else {
+    pulloutTop.value = 0
+    pulloutHeight.value = 0
+    isPulloutOverlay.value = window.innerWidth - viewerRect.right < PULLOUT_WIDTH_PX + 12
+  }
+}
+
+onMounted(() => {
+  updatePulloutLayout()
+  window.addEventListener('resize', updatePulloutLayout)
+  if (typeof ResizeObserver !== 'undefined' && viewerRootRef.value) {
+    pulloutResizeObserver = new ResizeObserver(updatePulloutLayout)
+    pulloutResizeObserver.observe(viewerRootRef.value)
+    const mainEl = viewerRootRef.value.closest('main')
+    if (mainEl) pulloutResizeObserver.observe(mainEl)
+  }
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('resize', updatePulloutLayout)
+  pulloutResizeObserver?.disconnect()
+  pulloutResizeObserver = null
+})
+
 const hasFileLevelSection = computed(
   () =>
     fileComposerOpen.value ||
@@ -1504,23 +1562,35 @@ async function handleCreatePreviewDraft(body: string) {
   activePreviewComposer.value = null
 }
 
-async function scrollToSourceLine(targetLine: number, side?: DiffSide): Promise<boolean> {
-  if (allDiffLines.value.length === 0) return false
-
-  const line =
-    side === 'LEFT'
-      ? (allDiffLines.value.find((l) => l.oldLineNumber === targetLine && l.type === 'del') ??
-         allDiffLines.value.find((l) => l.oldLineNumber === targetLine) ??
+function findDiffLine(targetLine: number, side?: DiffSide): DiffLine | undefined {
+  if (allDiffLines.value.length === 0) return undefined
+  return side === 'LEFT'
+    ? (allDiffLines.value.find((l) => l.oldLineNumber === targetLine && l.type === 'del') ??
+       allDiffLines.value.find((l) => l.oldLineNumber === targetLine) ??
+       allDiffLines.value.find((l) => l.newLineNumber === targetLine) ??
+       allDiffLines.value.find((l) => l.commentLine === targetLine))
+    : side === 'RIGHT'
+      ? (allDiffLines.value.find((l) => l.newLineNumber === targetLine && l.type === 'add') ??
          allDiffLines.value.find((l) => l.newLineNumber === targetLine) ??
-         allDiffLines.value.find((l) => l.commentLine === targetLine))
-      : side === 'RIGHT'
-        ? (allDiffLines.value.find((l) => l.newLineNumber === targetLine && l.type === 'add') ??
-           allDiffLines.value.find((l) => l.newLineNumber === targetLine) ??
-           allDiffLines.value.find((l) => l.commentLine === targetLine) ??
-           allDiffLines.value.find((l) => l.oldLineNumber === targetLine))
-        : (allDiffLines.value.find((l) => l.newLineNumber === targetLine) ??
-           allDiffLines.value.find((l) => l.commentLine === targetLine) ??
-           allDiffLines.value.find((l) => l.oldLineNumber === targetLine))
+         allDiffLines.value.find((l) => l.commentLine === targetLine) ??
+         allDiffLines.value.find((l) => l.oldLineNumber === targetLine))
+      : (allDiffLines.value.find((l) => l.newLineNumber === targetLine) ??
+         allDiffLines.value.find((l) => l.commentLine === targetLine) ??
+         allDiffLines.value.find((l) => l.oldLineNumber === targetLine))
+}
+
+function isLineReachable(targetLine: number, side: DiffSide): boolean {
+  return findDiffLine(targetLine, side) !== undefined
+}
+
+async function jumpToFileCommentsSection(): Promise<void> {
+  await nextTick()
+  const el = viewerRootRef.value?.querySelector<HTMLElement>('[data-testid="file-level-comments"]')
+  el?.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'smooth' })
+}
+
+async function scrollToSourceLine(targetLine: number, side?: DiffSide): Promise<boolean> {
+  const line = findDiffLine(targetLine, side)
   if (!line) return false
 
   ensureLineRendered(line.key)
@@ -1697,7 +1767,7 @@ const splitFilePath = computed(() => {
 </script>
 
 <template>
-  <div class="mx-auto max-w-6xl space-y-4 p-5 pb-16">
+  <div ref="viewerRootRef" class="mx-auto max-w-6xl space-y-4 p-5 pb-16">
     <!-- Compact Sticky Step Header (appears when full Step Header scrolls out of view) -->
     <div class="sticky top-0 z-20 h-0 overflow-visible">
       <div
@@ -2027,6 +2097,29 @@ const splitFilePath = computed(() => {
           >
             <MessageSquarePlus class="h-3 w-3" />
             <span class="hidden sm:inline">File comment</span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="comment-pullout-toggle"
+            :title="commentPulloutOpen ? 'Hide file comments panel' : 'Show file comments panel'"
+            class="inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] font-medium transition-colors"
+            :class="
+              commentPulloutOpen
+                ? 'border-terra-border bg-terra-soft text-terra-text'
+                : 'border-border bg-canvas text-ink-muted hover:bg-canvas-elevated hover:text-ink'
+            "
+            @click="commentPulloutOpen = !commentPulloutOpen; updatePulloutLayout()"
+          >
+            <MessageSquare class="h-3 w-3" />
+            <span class="hidden sm:inline">Comments</span>
+            <span
+              v-if="totalFileCommentCount > 0"
+              class="rounded bg-canvas-elevated px-1 py-0.2 font-mono text-[10px]"
+              :class="commentPulloutOpen ? 'text-terra-text' : 'text-ink-secondary'"
+            >
+              {{ totalFileCommentCount }}
+            </span>
           </button>
             </div>
           </template>
@@ -3334,6 +3427,21 @@ const splitFilePath = computed(() => {
       @jump-to-file="handleJumpFromPopover"
       @expand-snippet="handleExpandSnippet"
       @usage-hover="handleUsageHover"
+    />
+
+    <!-- Right-side File Comments Pullout -->
+    <DiffCommentPullout
+      :open="commentPulloutOpen"
+      :file-path="step.file.path"
+      :threads="allFileThreadsForPullout"
+      :drafts="allFileDraftsForPullout"
+      :is-line-reachable="isLineReachable"
+      :is-overlay="isPulloutOverlay"
+      :panel-top="pulloutTop"
+      :panel-height="pulloutHeight"
+      @close="commentPulloutOpen = false"
+      @jump-to-line="(line, side) => scrollToSourceLine(line, side)"
+      @jump-to-file-comments="jumpToFileCommentsSection"
     />
   </div>
 </template>
