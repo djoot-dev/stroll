@@ -61,7 +61,13 @@ import {
   togglePinRecentPR as togglePinRecentPRItem,
 } from '@/services/inbox'
 import { detectMovedCode } from '@/services/movedCode'
-import { openExternalUrl } from '@/services/native'
+import {
+  clearDiskPRCache,
+  listDiskPRCacheKeys,
+  loadDiskPRCache,
+  openExternalUrl,
+  saveDiskPRCache,
+} from '@/services/native'
 import { buildReadingOrder } from '@/services/readingOrder'
 import {
   clearReviewCache,
@@ -134,6 +140,7 @@ export const useReviewStore = defineStore('review', () => {
   let fileFingerprints = new Map<string, string>()
   const MAX_CACHED_PRS = 5
   const prCache = new Map<string, PullRequestData>()
+  const diskCachedKeys = ref<Set<string>>(new Set())
   const stepScrollTops = new Map<string, number>()
   let isHydratingPR = false
   const draftComments = ref<DraftComment[]>([])
@@ -311,9 +318,14 @@ export const useReviewStore = defineStore('review', () => {
     await settings.init()
     tourDirection.value = settings.defaultTourDirection
     ignoreWhitespace.value = settings.ignoreWhitespaceDefault
-    const [paths, recent] = await Promise.all([loadRepoPaths(), loadRecentPRs()])
+    const [paths, recent, cachedKeys] = await Promise.all([
+      loadRepoPaths(),
+      loadRecentPRs(),
+      listDiskPRCacheKeys(),
+    ])
     repoPaths.value = paths
     recentPRs.value = recent
+    diskCachedKeys.value = new Set(cachedKeys)
   }
 
   async function togglePinRecentPR(item: Pick<PRSummary, 'owner' | 'repo' | 'number'>): Promise<void> {
@@ -346,7 +358,11 @@ export const useReviewStore = defineStore('review', () => {
     await saveRepoPaths(repoPaths.value)
   }
 
-  function cachePR(key: string, data: PullRequestData): void {
+  function cachePR(
+    key: string,
+    data: PullRequestData,
+    options?: { persistToDisk?: boolean },
+  ): void {
     if (data.isMock) return
     if (prCache.has(key)) prCache.delete(key)
     prCache.set(key, data)
@@ -355,10 +371,18 @@ export const useReviewStore = defineStore('review', () => {
       if (!oldestKey) break
       prCache.delete(oldestKey)
     }
+    if (options?.persistToDisk) {
+      if (!diskCachedKeys.value.has(key)) {
+        const next = new Set(diskCachedKeys.value)
+        next.add(key)
+        diskCachedKeys.value = next
+      }
+      void saveDiskPRCache(data)
+    }
   }
 
   function hasCachedPR(key: string): boolean {
-    return prCache.has(key)
+    return prCache.has(key) || diskCachedKeys.value.has(key)
   }
 
   function setStepScrollTop(filePath: string, scrollTop: number): void {
@@ -431,7 +455,10 @@ export const useReviewStore = defineStore('review', () => {
     },
   )
 
-  async function activatePR(data: PullRequestData): Promise<void> {
+  async function activatePR(
+    data: PullRequestData,
+    options?: { persistToDisk?: boolean },
+  ): Promise<void> {
     const settings = useSettingsStore()
     isHydratingPR = true
     try {
@@ -532,7 +559,7 @@ export const useReviewStore = defineStore('review', () => {
       }
 
       if (!data.isMock) {
-        cachePR(key, data)
+        cachePR(key, data, { persistToDisk: options?.persistToDisk })
         recentPRs.value = recordRecentPR(recentPRs.value, summarizePullRequest(data))
         await saveRecentPRs(recentPRs.value)
       }
@@ -602,17 +629,28 @@ export const useReviewStore = defineStore('review', () => {
     }
 
     const key = `${owner}/${repo}#${number}`
-    if (options?.preferCache && prCache.has(key)) {
-      const cached = prCache.get(key)!
-      cachePR(key, cached)
-      prError.value = null
-      await activatePR(cached)
-      showLoaderModal.value = false
-      void checkForRemotePRUpdates()
-      return true
+    const token = ++loadRequestToken
+    if (options?.preferCache) {
+      const memCached = prCache.get(key)
+      if (memCached) {
+        cachePR(key, memCached)
+        prError.value = null
+        await activatePR(memCached)
+        showLoaderModal.value = false
+        void checkForRemotePRUpdates()
+        return true
+      }
+      const diskCached = await loadDiskPRCache(owner, repo, number)
+      if (token !== loadRequestToken) return false
+      if (diskCached) {
+        prError.value = null
+        await activatePR(diskCached)
+        showLoaderModal.value = false
+        void checkForRemotePRUpdates()
+        return true
+      }
     }
 
-    const token = ++loadRequestToken
     isLoadingPR.value = true
     loadingPRKey.value = key
     prError.value = null
@@ -620,7 +658,7 @@ export const useReviewStore = defineStore('review', () => {
       const localRepoPath = repoPaths.value[`${owner}/${repo}`] ?? null
       const data = await fetchPullRequest(auth.pat, owner, repo, number, localRepoPath)
       if (token !== loadRequestToken) return false
-      await activatePR(data)
+      await activatePR(data, { persistToDisk: true })
       showLoaderModal.value = false
       return true
     } catch (err) {
@@ -738,7 +776,7 @@ export const useReviewStore = defineStore('review', () => {
       reviewedPaths.value = restoredPaths
 
       const key = `${data.owner}/${data.repo}#${data.number}`
-      cachePR(key, data)
+      cachePR(key, data, { persistToDisk: true })
       await saveViewedFiles(key, validViewed)
 
       if (activePath) {
@@ -861,8 +899,9 @@ export const useReviewStore = defineStore('review', () => {
   }
 
   async function clearAllCachedReviewData(): Promise<void> {
-    await clearReviewCache()
+    await Promise.all([clearReviewCache(), clearDiskPRCache()])
     prCache.clear()
+    diskCachedKeys.value = new Set()
     stepScrollTops.clear()
     draftComments.value = []
     reviewedPaths.value = new Set()

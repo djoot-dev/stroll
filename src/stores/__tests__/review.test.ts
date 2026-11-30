@@ -58,12 +58,34 @@ const fetchOpenRepoPRsForStackMock = vi.fn<
   (pat: string, owner: string, repo: string) => Promise<{ defaultBranch: string; prs: any[] }>
 >(async () => ({ defaultBranch: 'main', prs: [] }))
 const openExternalUrlMock = vi.fn<(url: string) => Promise<void>>(async () => undefined)
+const diskPRCacheMap = new Map<string, PullRequestData>()
+const saveDiskPRCacheMock = vi.fn<(data: PullRequestData) => Promise<void>>(async (data) => {
+  if (!data.isMock) {
+    diskPRCacheMap.set(`${data.owner}/${data.repo}#${data.number}`, data)
+  }
+})
+const loadDiskPRCacheMock = vi.fn<
+  (owner: string, repo: string, number: number) => Promise<PullRequestData | null>
+>(async (owner, repo, number) => {
+  return diskPRCacheMap.get(`${owner}/${repo}#${number}`) ?? null
+})
+const listDiskPRCacheKeysMock = vi.fn<() => Promise<string[]>>(async () => {
+  return Array.from(diskPRCacheMap.keys())
+})
+const clearDiskPRCacheMock = vi.fn<() => Promise<void>>(async () => {
+  diskPRCacheMap.clear()
+})
 
 vi.mock('@/services/native', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/services/native')>()
   return {
     ...actual,
     openExternalUrl: (url: string) => openExternalUrlMock(url),
+    saveDiskPRCache: (data: PullRequestData) => saveDiskPRCacheMock(data),
+    loadDiskPRCache: (owner: string, repo: string, number: number) =>
+      loadDiskPRCacheMock(owner, repo, number),
+    listDiskPRCacheKeys: () => listDiskPRCacheKeysMock(),
+    clearDiskPRCache: () => clearDiskPRCacheMock(),
   }
 })
 
@@ -1485,5 +1507,55 @@ describe('useReviewStore incremental re-review (since last review)', () => {
     expect(store.screen).toBe('review')
     expect(store.activeView).toBe('step')
     expect(store.currentStep?.file.path).toBe(activePath)
+  })
+
+  it('persists PR data to disk cache across cold restarts and clears it on clearAllCachedReviewData', async () => {
+    diskPRCacheMap.clear()
+    saveDiskPRCacheMock.mockClear()
+    loadDiskPRCacheMock.mockClear()
+    listDiskPRCacheKeysMock.mockClear()
+    clearDiskPRCacheMock.mockClear()
+    fetchPRHeadPulseMock.mockReset()
+
+    const pr = makePR({ owner: 'acme', repo: 'stroll', number: 202 })
+    fetchPullRequestMock.mockResolvedValueOnce(pr)
+    fetchPRHeadPulseMock.mockResolvedValue({
+      headRefOid: pr.headRefOid,
+      updatedAt: pr.updatedAt,
+      commentCount: pr.issueComments.length,
+      threadCount: pr.threads.length,
+    })
+
+    const auth = useAuthStore()
+    auth.pat = 'ghp_test_token'
+
+    const store = useReviewStore()
+    await store.loadPRByRepo('acme', 'stroll', 202)
+    expect(saveDiskPRCacheMock).toHaveBeenCalledWith(pr)
+
+    const targetPath = store.tourSteps[1].file.path
+    store.goToFile(targetPath)
+    expect(store.activeView).toBe('step')
+
+    // Simulate cold restart with a fresh Pinia instance (empty in-memory prCache)
+    setActivePinia(createPinia())
+    useAuthStore().pat = 'ghp_test_token'
+    const freshStore = useReviewStore()
+    await freshStore.init()
+    expect(listDiskPRCacheKeysMock).toHaveBeenCalled()
+    expect(freshStore.hasCachedPR('acme/stroll#202')).toBe(true)
+
+    const fetchCallsBefore = fetchPullRequestMock.mock.calls.length
+    const loaded = await freshStore.loadPRByRepo('acme', 'stroll', 202, { preferCache: true })
+    expect(loaded).toBe(true)
+    expect(loadDiskPRCacheMock).toHaveBeenCalledWith('acme', 'stroll', 202)
+    expect(fetchPullRequestMock.mock.calls.length).toBe(fetchCallsBefore)
+    expect(freshStore.activeView).toBe('step')
+    expect(freshStore.currentStep?.file.path).toBe(targetPath)
+    expect(fetchPRHeadPulseMock).toHaveBeenCalled()
+
+    await freshStore.clearAllCachedReviewData()
+    expect(clearDiskPRCacheMock).toHaveBeenCalled()
+    expect(freshStore.hasCachedPR('acme/stroll#202')).toBe(false)
   })
 })
