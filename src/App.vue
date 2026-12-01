@@ -4,7 +4,6 @@ import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import CommandPaletteModal from '@/components/CommandPaletteModal.vue'
 import DiffViewer from '@/components/DiffViewer.vue'
 import FinishReviewModal from '@/components/FinishReviewModal.vue'
-import GlobalSearchPalette from '@/components/GlobalSearchPalette.vue'
 import InboxPeekDrawer from '@/components/InboxPeekDrawer.vue'
 import KeyboardShortcutsBar from '@/components/KeyboardShortcutsBar.vue'
 import PRInboxView from '@/components/PRInboxView.vue'
@@ -12,6 +11,7 @@ import PRLoaderModal from '@/components/PRLoaderModal.vue'
 import PRLoadingOverlay from '@/components/PRLoadingOverlay.vue'
 import PROverview from '@/components/PROverview.vue'
 import ReviewSubmittedView from '@/components/ReviewSubmittedView.vue'
+import SearchPalette from '@/components/SearchPalette.vue'
 import SettingsModal from '@/components/SettingsModal.vue'
 import ShortcutsCheatsheetModal from '@/components/ShortcutsCheatsheetModal.vue'
 import SplashScreen from '@/components/SplashScreen.vue'
@@ -22,11 +22,13 @@ import { isModKey } from '@/services/shortcuts'
 import { runAppStartup } from '@/services/startup'
 import { useAuthStore } from '@/stores/auth'
 import { useReviewStore } from '@/stores/review'
+import { useSearchStore } from '@/stores/search'
 import { useSettingsStore } from '@/stores/settings'
 import { BACKGROUND_UPDATE_CHECK_MS, useUpdatesStore } from '@/stores/updates'
 
 const auth = useAuthStore()
 const review = useReviewStore()
+const search = useSearchStore()
 const settings = useSettingsStore()
 const updates = useUpdatesStore()
 
@@ -37,7 +39,6 @@ const SCROLL_SMOOTHING = 10
 const stepTransitionName = ref<'step-next' | 'step-prev'>('step-next')
 const previewScrollRef = ref<HTMLElement | null>(null)
 const showCommandPalette = ref(false)
-const showGlobalSearch = ref(false)
 const showShortcutsModal = ref(false)
 
 let currentScrollTop: number | null = null
@@ -172,7 +173,11 @@ function handleKeydown(e: KeyboardEvent) {
     if (review.screen === 'review' && review.pr) {
       e.preventDefault()
       showCommandPalette.value = false
-      showGlobalSearch.value = !showGlobalSearch.value
+      if (search.open && search.scope === 'pr') {
+        search.close('dismiss')
+      } else {
+        search.openSearch('pr')
+      }
     }
     return
   }
@@ -180,7 +185,7 @@ function handleKeydown(e: KeyboardEvent) {
   if (isModKey(e) && !e.altKey && e.key.toLowerCase() === 'k') {
     if (review.screen === 'review' && review.pr) {
       e.preventDefault()
-      showGlobalSearch.value = false
+      search.close('dismiss')
       showCommandPalette.value = !showCommandPalette.value
     }
     return
@@ -229,9 +234,9 @@ function handleKeydown(e: KeyboardEvent) {
       showShortcutsModal.value = false
       return
     }
-    if (showGlobalSearch.value) {
+    if (search.open) {
       e.preventDefault()
-      showGlobalSearch.value = false
+      search.close('cancel')
       return
     }
     if (showCommandPalette.value) {
@@ -278,7 +283,7 @@ function handleKeydown(e: KeyboardEvent) {
     }
   }
 
-  if (settings.isOpen || review.isLoadingPR || review.showFinishModal || review.showLoaderModal || showCommandPalette.value || showGlobalSearch.value) return
+  if (settings.isOpen || review.isLoadingPR || review.showFinishModal || review.showLoaderModal || showCommandPalette.value || search.open) return
   if (review.screen !== 'review') return
   if (isEditableElement(e.target)) return
   if (e.metaKey || e.ctrlKey || e.altKey) return
@@ -668,7 +673,7 @@ onBeforeUnmount(() => {
 
   <!-- Global Modals -->
   <CommandPaletteModal :open="showCommandPalette" @close="showCommandPalette = false" />
-  <GlobalSearchPalette :open="showGlobalSearch" @close="showGlobalSearch = false" />
+  <SearchPalette />
   <ShortcutsCheatsheetModal :open="showShortcutsModal" @close="showShortcutsModal = false" />
   <SettingsModal />
   <PRLoaderModal />
