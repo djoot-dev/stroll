@@ -392,6 +392,19 @@ export const useReviewStore = defineStore('review', () => {
     return prCache.has(key) || diskCachedKeys.value.has(key)
   }
 
+  /**
+   * Keeps the in-memory `prCache` and on-disk PR cache synchronized after a
+   * mutation to a PR payload, without altering `prCache` LRU order.
+   */
+  function syncCachedPR(targetPr: PullRequestData | null): void {
+    if (!targetPr || targetPr.isMock) return
+    const key = `${targetPr.owner}/${targetPr.repo}#${targetPr.number}`
+    if (prCache.has(key)) {
+      prCache.set(key, targetPr)
+    }
+    void saveDiskPRCache(targetPr)
+  }
+
   function setStepScrollTop(filePath: string, scrollTop: number): void {
     if (!pr.value || !filePath) return
     stepScrollTops.set(`${prKey.value}::${filePath}`, Math.max(0, Math.round(scrollTop)))
@@ -1061,6 +1074,8 @@ export const useReviewStore = defineStore('review', () => {
   }
 
   async function toggleReviewed(path?: string): Promise<void> {
+    const activePr = pr.value
+    const activeKey = prKey.value
     const target = path ?? currentStep.value?.file.path
     if (!target) return
     const wasAllReviewed = tourSteps.value.length > 0 && !hasUnreviewedSteps.value
@@ -1072,6 +1087,12 @@ export const useReviewStore = defineStore('review', () => {
       next.delete(target)
     }
     reviewedPaths.value = next
+
+    const targetFile = activePr?.files.find((f) => f.path === target)
+    const prevViewerViewedState = targetFile?.viewerViewedState
+    if (targetFile && targetFile.viewerViewedState !== undefined) {
+      targetFile.viewerViewedState = markingReviewed ? 'VIEWED' : 'UNVIEWED'
+    }
 
     const isNowAllReviewed =
       tourSteps.value.length > 0 && tourSteps.value.every((s) => next.has(s.file.path))
@@ -1099,38 +1120,59 @@ export const useReviewStore = defineStore('review', () => {
       }
     }
 
-    const buildViewedMap = (paths: Set<string>): ViewedFilesMap => {
+    const buildViewedMap = (
+      paths: Set<string>,
+      targetPr: PullRequestData | null,
+    ): ViewedFilesMap => {
       const viewedMap: ViewedFilesMap = {}
-      if (!pr.value) return viewedMap
-      for (const file of pr.value.files) {
+      if (!targetPr) return viewedMap
+      for (const file of targetPr.files) {
         if (paths.has(file.path)) {
-          viewedMap[file.path] = fileFingerprints.get(file.path) ?? computeFileFingerprint(file)
+          viewedMap[file.path] =
+            (targetPr === pr.value ? fileFingerprints.get(file.path) : undefined) ??
+            computeFileFingerprint(file)
         }
       }
       return viewedMap
     }
 
-    if (pr.value && prKey.value) {
-      await saveViewedFiles(prKey.value, buildViewedMap(next))
+    if (activePr && activeKey) {
+      await saveViewedFiles(activeKey, buildViewedMap(next, activePr))
     }
 
     const auth = useAuthStore()
-    if (pr.value && !pr.value.isMock && auth.pat) {
+    if (activePr && !activePr.isMock && auth.pat) {
       try {
-        await setFileViewedState(auth.pat, pr.value.id, target, markingReviewed)
+        await setFileViewedState(auth.pat, activePr.id, target, markingReviewed)
       } catch (err) {
-        const reverted = new Set(reviewedPaths.value)
-        if (markingReviewed) {
-          reverted.delete(target)
-        } else {
-          reverted.add(target)
+        if (targetFile && prevViewerViewedState !== undefined) {
+          targetFile.viewerViewedState = prevViewerViewedState
         }
-        reviewedPaths.value = reverted
-        if (tourSteps.value.some((s) => !reverted.has(s.file.path))) {
-          tourCompleteBannerVisible.value = false
+        if (prKey.value === activeKey) {
+          const reverted = new Set(reviewedPaths.value)
+          if (markingReviewed) {
+            reverted.delete(target)
+          } else {
+            reverted.add(target)
+          }
+          reviewedPaths.value = reverted
+          if (tourSteps.value.some((s) => !reverted.has(s.file.path))) {
+            tourCompleteBannerVisible.value = false
+          }
+          if (activePr && activeKey) {
+            await saveViewedFiles(activeKey, buildViewedMap(reverted, activePr))
+          }
+        } else if (activeKey) {
+          const saved = await loadViewedFiles(activeKey)
+          if (markingReviewed) {
+            delete saved[target]
+          } else if (targetFile) {
+            saved[target] = computeFileFingerprint(targetFile)
+          }
+          await saveViewedFiles(activeKey, saved)
         }
-        if (pr.value && prKey.value) {
-          await saveViewedFiles(prKey.value, buildViewedMap(reverted))
+        if (!activePr.isMock) {
+          syncCachedPR(activePr)
         }
         refreshError.value =
           err instanceof Error ? err.message : 'Failed to sync viewed state with GitHub'
@@ -1138,13 +1180,18 @@ export const useReviewStore = defineStore('review', () => {
       }
     }
 
+    if (activePr && !activePr.isMock) {
+      syncCachedPR(activePr)
+    }
+
     if (
       markingReviewed &&
-      pr.value &&
+      activePr &&
+      pr.value === activePr &&
       recordedLastReviewedSha.value === null &&
       commitBasedFallbackOid.value === null
     ) {
-      await recordLastReviewedSha(pr.value.headRefOid)
+      await recordLastReviewedSha(activePr.headRefOid)
     }
   }
 
@@ -1561,6 +1608,7 @@ export const useReviewStore = defineStore('review', () => {
       await saveDraftComments(prKey.value, [])
       await saveReadingPosition(prKey.value, null)
       pr.value.pendingReviewId = null
+      syncCachedPR(pr.value)
       await markHeadReviewed()
       lastSubmitted.value = {
         prRef: prKey.value,
@@ -1605,6 +1653,7 @@ export const useReviewStore = defineStore('review', () => {
 
     const comment = await replyToReviewThread(auth.pat, threadId, body.trim())
     target.comments.push(comment)
+    syncCachedPR(pr.value)
   }
 
   const canApplySuggestions = computed(() =>
@@ -1665,6 +1714,7 @@ export const useReviewStore = defineStore('review', () => {
       updatedContent,
     )
     file.headContent = updatedContent
+    syncCachedPR(pr.value)
   }
 
   async function toggleThreadResolved(threadId: string): Promise<void> {
@@ -1684,6 +1734,7 @@ export const useReviewStore = defineStore('review', () => {
     }
 
     target.isResolved = await setReviewThreadResolved(auth.pat, threadId, nextState)
+    syncCachedPR(pr.value)
   }
 
   async function postPRComment(body: string): Promise<PRIssueComment | null> {
@@ -1717,6 +1768,7 @@ export const useReviewStore = defineStore('review', () => {
       ...pr.value,
       issueComments: [...pr.value.issueComments, comment],
     }
+    syncCachedPR(pr.value)
     return comment
   }
 
@@ -1741,6 +1793,7 @@ export const useReviewStore = defineStore('review', () => {
       throw new Error('GitHub PAT is required to edit a review comment.')
     }
     comment.body = await apiUpdateReviewComment(auth.pat, commentId, trimmed)
+    syncCachedPR(pr.value)
   }
 
   async function deleteReviewComment(threadId: string, commentId: string): Promise<void> {
@@ -1763,6 +1816,7 @@ export const useReviewStore = defineStore('review', () => {
         threads: pr.value.threads.filter((t) => t.id !== threadId),
       }
     }
+    syncCachedPR(pr.value)
   }
 
   async function editIssueComment(commentId: string, body: string): Promise<void> {
@@ -1781,6 +1835,7 @@ export const useReviewStore = defineStore('review', () => {
       throw new Error('GitHub PAT is required to edit a comment.')
     }
     comment.body = await apiUpdateIssueComment(auth.pat, commentId, trimmed)
+    syncCachedPR(pr.value)
   }
 
   async function deleteIssueComment(commentId: string): Promise<void> {
@@ -1796,6 +1851,7 @@ export const useReviewStore = defineStore('review', () => {
       ...pr.value,
       issueComments: pr.value.issueComments.filter((c) => c.id !== commentId),
     }
+    syncCachedPR(pr.value)
   }
 
   function findReactionTarget(
@@ -1851,6 +1907,7 @@ export const useReviewStore = defineStore('review', () => {
 
     try {
       await apiToggleReaction(auth.pat, subjectId, content, adding)
+      syncCachedPR(pr.value)
     } catch (err) {
       target.reactions = prev
       throw err
@@ -1867,6 +1924,7 @@ export const useReviewStore = defineStore('review', () => {
     if (!auth.pat) throw new Error('GitHub PAT is required to merge a Pull Request.')
     const nextState = await mergePullRequest(auth.pat, pr.value.id, method, commitHeadline)
     pr.value = { ...pr.value, state: nextState }
+    syncCachedPR(pr.value)
   }
 
   async function closePR(): Promise<void> {
@@ -1879,6 +1937,7 @@ export const useReviewStore = defineStore('review', () => {
     if (!auth.pat) throw new Error('GitHub PAT is required to close a Pull Request.')
     const nextState = await closePullRequest(auth.pat, pr.value.id)
     pr.value = { ...pr.value, state: nextState }
+    syncCachedPR(pr.value)
   }
 
   async function reopenPR(): Promise<void> {
@@ -1891,6 +1950,7 @@ export const useReviewStore = defineStore('review', () => {
     if (!auth.pat) throw new Error('GitHub PAT is required to reopen a Pull Request.')
     const nextState = await reopenPullRequest(auth.pat, pr.value.id)
     pr.value = { ...pr.value, state: nextState }
+    syncCachedPR(pr.value)
   }
 
   async function editPRDescription(body: string): Promise<void> {
@@ -1904,6 +1964,7 @@ export const useReviewStore = defineStore('review', () => {
     if (!auth.pat) throw new Error('GitHub PAT is required to edit the PR description.')
     const saved = await updatePullRequestBody(auth.pat, pr.value.id, next)
     pr.value = { ...pr.value, body: saved }
+    syncCachedPR(pr.value)
   }
 
   async function setPRDraft(isDraft: boolean): Promise<void> {
@@ -1916,6 +1977,7 @@ export const useReviewStore = defineStore('review', () => {
     if (!auth.pat) throw new Error('GitHub PAT is required to update draft status.')
     const nextDraft = await setPullRequestDraft(auth.pat, pr.value.id, isDraft)
     pr.value = { ...pr.value, isDraft: nextDraft }
+    syncCachedPR(pr.value)
   }
 
   /**
@@ -1964,6 +2026,7 @@ export const useReviewStore = defineStore('review', () => {
     const reviewers = await requestPullRequestReviewers(auth.pat, owner, repo, number, [clean])
     const teams = pr.value.requestedReviewers.filter((r) => r.type === 'team')
     pr.value = { ...pr.value, requestedReviewers: [...reviewers, ...teams] }
+    syncCachedPR(pr.value)
   }
 
   async function removeReviewer(login: string, isTeam = false): Promise<void> {
@@ -1987,6 +2050,7 @@ export const useReviewStore = defineStore('review', () => {
         (r) => !(r.login === login && (r.type === 'team') === isTeam),
       ),
     }
+    syncCachedPR(pr.value)
   }
 
   const prStack = ref<InferredPRStack | null>(null)
@@ -2077,6 +2141,7 @@ export const useReviewStore = defineStore('review', () => {
     const { owner, repo, number } = pr.value
     const labels = await addPullRequestLabels(auth.pat, owner, repo, number, cleaned)
     pr.value = { ...pr.value, labels }
+    syncCachedPR(pr.value)
   }
 
   async function removeLabel(name: string): Promise<void> {
@@ -2091,6 +2156,7 @@ export const useReviewStore = defineStore('review', () => {
       ...pr.value,
       labels: pr.value.labels.filter((l) => l.name !== name),
     }
+    syncCachedPR(pr.value)
   }
 
   return {
