@@ -1637,4 +1637,115 @@ describe('useReviewStore incremental re-review (since last review)', () => {
     store.toggleInboxPeek(false)
     expect(store.inboxPeekOpen).toBe(false)
   })
+
+  it('persists reviewed state into memory and disk PR caches across PR switches and cold restarts', async () => {
+    diskPRCacheMap.clear()
+    saveDiskPRCacheMock.mockClear()
+    loadDiskPRCacheMock.mockClear()
+    setFileViewedStateMock.mockClear()
+    fetchPRHeadPulseMock.mockReset()
+
+    const pr1 = makePR({ owner: 'acme', repo: 'stroll', number: 301 })
+    for (const file of pr1.files) {
+      file.viewerViewedState = 'UNVIEWED'
+    }
+    pr1.files[0].viewerViewedState = 'VIEWED'
+
+    const pr2 = makePR({ owner: 'acme', repo: 'stroll', number: 302 })
+    for (const file of pr2.files) {
+      file.viewerViewedState = 'UNVIEWED'
+    }
+
+    fetchPullRequestMock.mockResolvedValueOnce(pr1).mockResolvedValueOnce(pr2)
+    fetchPRHeadPulseMock.mockResolvedValue({
+      headRefOid: pr1.headRefOid,
+      updatedAt: pr1.updatedAt,
+      commentCount: pr1.issueComments.length,
+      threadCount: pr1.threads.length,
+    })
+
+    const auth = useAuthStore()
+    auth.pat = 'ghp_test_token'
+
+    const store = useReviewStore()
+    await store.loadPRByRepo('acme', 'stroll', 301)
+
+    const newlyReviewedPath = pr1.files[1].path
+    const anotherReviewedPath = pr1.files[2].path
+    const unmarkedPath = pr1.files[0].path
+
+    await store.toggleReviewed(newlyReviewedPath)
+    await store.toggleReviewed(anotherReviewedPath)
+    await store.toggleReviewed(unmarkedPath)
+
+    expect(store.isStepReviewed(newlyReviewedPath)).toBe(true)
+    expect(store.isStepReviewed(anotherReviewedPath)).toBe(true)
+    expect(store.isStepReviewed(unmarkedPath)).toBe(false)
+
+    // Switch to another PR, then switch back via in-memory cache
+    await store.loadPRByRepo('acme', 'stroll', 302)
+    expect(store.prKey).toBe('acme/stroll#302')
+
+    const fetchCallsBefore = fetchPullRequestMock.mock.calls.length
+    await store.loadPRByRepo('acme', 'stroll', 301, { preferCache: true })
+    expect(fetchPullRequestMock.mock.calls.length).toBe(fetchCallsBefore)
+    expect(store.isStepReviewed(newlyReviewedPath)).toBe(true)
+    expect(store.isStepReviewed(anotherReviewedPath)).toBe(true)
+    expect(store.isStepReviewed(unmarkedPath)).toBe(false)
+
+    // Cold restart: load from disk cache and verify reviewed state persisted
+    setActivePinia(createPinia())
+    useAuthStore().pat = 'ghp_test_token'
+    const freshStore = useReviewStore()
+    await freshStore.init()
+
+    const loaded = await freshStore.loadPRByRepo('acme', 'stroll', 301, { preferCache: true })
+    expect(loaded).toBe(true)
+    expect(freshStore.isStepReviewed(newlyReviewedPath)).toBe(true)
+    expect(freshStore.isStepReviewed(anotherReviewedPath)).toBe(true)
+    expect(freshStore.isStepReviewed(unmarkedPath)).toBe(false)
+  })
+
+  it('syncs PR mutations (description, reviewers) to memory and disk caches', async () => {
+    diskPRCacheMap.clear()
+    saveDiskPRCacheMock.mockClear()
+
+    const pr1 = makePR({ owner: 'acme', repo: 'stroll', number: 401 })
+    const pr2 = makePR({ owner: 'acme', repo: 'stroll', number: 402 })
+
+    fetchPullRequestMock.mockResolvedValueOnce(pr1).mockResolvedValueOnce(pr2)
+    fetchPRHeadPulseMock.mockResolvedValue({
+      headRefOid: pr1.headRefOid,
+      updatedAt: pr1.updatedAt,
+      commentCount: pr1.issueComments.length,
+      threadCount: pr1.threads.length,
+    })
+
+    const auth = useAuthStore()
+    auth.pat = 'ghp_test_token'
+
+    const store = useReviewStore()
+    await store.loadPRByRepo('acme', 'stroll', 401)
+
+    await store.editPRDescription('Updated cached description')
+    await store.addReviewer('bob')
+
+    // Switch to another PR, then back via in-memory cache
+    await store.loadPRByRepo('acme', 'stroll', 402)
+    await store.loadPRByRepo('acme', 'stroll', 401, { preferCache: true })
+
+    expect(store.pr?.body).toBe('Updated cached description')
+    expect(store.pr?.requestedReviewers.some((r) => r.login === 'bob')).toBe(true)
+
+    // Cold restart: load from disk cache
+    setActivePinia(createPinia())
+    useAuthStore().pat = 'ghp_test_token'
+    const freshStore = useReviewStore()
+    await freshStore.init()
+
+    const loaded = await freshStore.loadPRByRepo('acme', 'stroll', 401, { preferCache: true })
+    expect(loaded).toBe(true)
+    expect(freshStore.pr?.body).toBe('Updated cached description')
+    expect(freshStore.pr?.requestedReviewers.some((r) => r.login === 'bob')).toBe(true)
+  })
 })

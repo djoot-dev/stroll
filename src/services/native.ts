@@ -451,22 +451,29 @@ export interface DiskPRCacheKey {
   number: number
 }
 
+let diskPRCacheWriteQueue: Promise<void> = Promise.resolve()
+
 /**
  * Persists a full `PullRequestData` payload to Tauri's app cache directory.
+ * Writes are serialized to avoid concurrent temp-file collisions.
  * No-ops in browser-only mode.
  */
 export async function saveDiskPRCache(data: PullRequestData): Promise<void> {
   if (!isTauriRuntime() || data.isMock) return
-  try {
-    await invoke('save_pr_cache', {
-      owner: data.owner,
-      repo: data.repo,
-      number: data.number,
-      data,
-    })
-  } catch {
-    // Disk cache persistence is best-effort
-  }
+  const writeTask = diskPRCacheWriteQueue.then(async () => {
+    try {
+      await invoke('save_pr_cache', {
+        owner: data.owner,
+        repo: data.repo,
+        number: data.number,
+        data,
+      })
+    } catch {
+      // Disk cache persistence is best-effort
+    }
+  })
+  diskPRCacheWriteQueue = writeTask.catch(() => {})
+  return writeTask
 }
 
 /**
