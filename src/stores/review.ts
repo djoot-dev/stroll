@@ -156,7 +156,7 @@ export const useReviewStore = defineStore('review', () => {
   const isLoadingPR = ref(false)
   const loadingPRKey = ref<string | null>(null)
   let loadRequestToken = 0
-  const isRefreshingPR = ref(false)
+  const refreshingPRKeys = ref<Set<string>>(new Set())
   const prHasRemoteUpdates = ref(false)
   const remoteUpdateSummary = ref<string | null>(null)
   let pulseBaseline: PulseBaseline | null = null
@@ -190,6 +190,10 @@ export const useReviewStore = defineStore('review', () => {
 
   const prKey = computed(() =>
     pr.value ? `${pr.value.owner}/${pr.value.repo}#${pr.value.number}` : '',
+  )
+
+  const isRefreshingPR = computed(() =>
+    Boolean(prKey.value && refreshingPRKeys.value.has(prKey.value)),
   )
 
   const currentRepoPath = computed<string | null>(() => {
@@ -850,20 +854,27 @@ export const useReviewStore = defineStore('review', () => {
       return false
     }
 
-    if (isRefreshingPR.value) return false
+    const { owner, repo, number } = pr.value
+    const key = `${owner}/${repo}#${number}`
+    if (refreshingPRKeys.value.has(key)) return false
 
-    const activePath = currentStep.value?.file.path ?? null
-    const prevStepIndex = currentStepIndex.value
     const prevFingerprints = new Map(fileFingerprints)
     const prevReviewed = new Set(reviewedPaths.value)
     const prevHeadRefOid = pr.value.headRefOid
-    const { owner, repo, number } = pr.value
     const localRepoPath = currentRepoPath.value
 
-    isRefreshingPR.value = true
+    const nextRefreshing = new Set(refreshingPRKeys.value)
+    nextRefreshing.add(key)
+    refreshingPRKeys.value = nextRefreshing
     if (!silent) refreshError.value = null
     try {
       const data = await fetchPullRequest(auth.pat, owner, repo, number, localRepoPath)
+      const isStillActive = prKey.value === key
+
+      const sourceFingerprints = isStillActive ? fileFingerprints : prevFingerprints
+      const sourceReviewed = isStillActive ? reviewedPaths.value : prevReviewed
+      const sourceHeadRefOid = isStillActive && pr.value ? pr.value.headRefOid : prevHeadRefOid
+
       const nextFingerprints = new Map(
         data.files.map((file) => [file.path, computeFileFingerprint(file)]),
       )
@@ -875,15 +886,36 @@ export const useReviewStore = defineStore('review', () => {
         const isViewed =
           file.viewerViewedState !== undefined
             ? file.viewerViewedState === 'VIEWED'
-            : prevReviewed.has(file.path) && prevFingerprints.get(file.path) === nextFp
+            : sourceReviewed.has(file.path) && sourceFingerprints.get(file.path) === nextFp
         if (isViewed) {
           restoredPaths.add(file.path)
           validViewed[file.path] = nextFp
         }
       }
 
+      cachePR(key, data, { persistToDisk: true })
+      await saveViewedFiles(key, validViewed)
+
+      if (!isStillActive) {
+        const tabIdx = openTabs.value.findIndex((t) => t.key === key)
+        if (tabIdx >= 0) {
+          openTabs.value[tabIdx] = {
+            ...openTabs.value[tabIdx],
+            title: data.title,
+            state: data.state,
+            isDraft: data.isDraft,
+            totalSteps: data.files.length,
+          }
+          persistOpenTabs()
+        }
+        return true
+      }
+
+      const activePath = currentStep.value?.file.path ?? null
+      const prevStepIndex = currentStepIndex.value
+
       pr.value = data
-      if (data.headRefOid !== prevHeadRefOid) {
+      if (data.headRefOid !== sourceHeadRefOid) {
         sinceLastReviewPaths.value = null
         if (commitFilter.value !== 'all') {
           commitFilter.value = 'all'
@@ -897,10 +929,6 @@ export const useReviewStore = defineStore('review', () => {
       latestPulse = null
       fileFingerprints = nextFingerprints
       reviewedPaths.value = restoredPaths
-
-      const key = `${data.owner}/${data.repo}#${data.number}`
-      cachePR(key, data, { persistToDisk: true })
-      await saveViewedFiles(key, validViewed)
 
       if (activePath) {
         const mappedIdx = tourSteps.value.findIndex((s) => s.file.path === activePath)
@@ -916,14 +944,17 @@ export const useReviewStore = defineStore('review', () => {
       if (tourSteps.value.length === 0 && activeView.value === 'step') {
         activeView.value = 'overview'
       }
+      syncActiveTabMetadata()
       return true
     } catch (err) {
-      if (!silent) {
+      if (!silent && prKey.value === key) {
         refreshError.value = err instanceof Error ? err.message : 'Failed to refresh Pull Request'
       }
       return false
     } finally {
-      isRefreshingPR.value = false
+      const nextDone = new Set(refreshingPRKeys.value)
+      nextDone.delete(key)
+      refreshingPRKeys.value = nextDone
     }
   }
 
@@ -940,6 +971,7 @@ export const useReviewStore = defineStore('review', () => {
     }
     const auth = useAuthStore()
     if (!auth.pat) return
+    const polledKey = prKey.value
     const polledBaseline = pulseBaseline
     try {
       const pulse = await fetchPRHeadPulse(
@@ -949,7 +981,13 @@ export const useReviewStore = defineStore('review', () => {
         pr.value.number,
       )
       // Skip if the PR was switched or reloaded while the poll was in flight.
-      if (!pulse || !pulseBaseline || pulseBaseline !== polledBaseline || isRefreshingPR.value) {
+      if (
+        !pulse ||
+        !pulseBaseline ||
+        prKey.value !== polledKey ||
+        pulseBaseline !== polledBaseline ||
+        isRefreshingPR.value
+      ) {
         return
       }
       latestPulse = pulse

@@ -1748,4 +1748,97 @@ describe('useReviewStore incremental re-review (since last review)', () => {
     expect(freshStore.pr?.body).toBe('Updated cached description')
     expect(freshStore.pr?.requestedReviewers.some((r) => r.login === 'bob')).toBe(true)
   })
+
+  it('does not switch back to the previous PR when a background refresh finishes after switching tabs', async () => {
+    const auth = useAuthStore()
+    auth.pat = 'ghp_test_token'
+    const store = useReviewStore()
+
+    const pr101 = makePR({ owner: 'acme', repo: 'stroll', number: 101, title: 'PR 101' })
+    const pr202 = makePR({ owner: 'acme', repo: 'stroll', number: 202, title: 'PR 202' })
+
+    fetchPullRequestMock.mockResolvedValueOnce(pr101)
+    await store.loadPRByRepo('acme', 'stroll', 101)
+    fetchPullRequestMock.mockResolvedValueOnce(pr202)
+    await store.loadPRByRepo('acme', 'stroll', 202)
+
+    // Switch back to 101 and start refreshing it
+    await store.switchToTab('acme/stroll#101')
+    expect(store.prKey).toBe('acme/stroll#101')
+
+    let resolveRefresh!: (data: PullRequestData) => void
+    fetchPullRequestMock.mockImplementationOnce(
+      () =>
+        new Promise<PullRequestData>((resolve) => {
+          resolveRefresh = resolve
+        }),
+    )
+
+    const refreshPromise = store.refreshCurrentPR()
+    expect(store.isRefreshingPR).toBe(true)
+
+    // Switch to 202 while 101's refresh is still in flight
+    await store.switchToTab('acme/stroll#202')
+    expect(store.prKey).toBe('acme/stroll#202')
+    expect(store.isRefreshingPR).toBe(false)
+
+    // Complete 101's refresh in the background
+    const refreshed101 = makePR({
+      owner: 'acme',
+      repo: 'stroll',
+      number: 101,
+      title: 'PR 101 Updated',
+      headRefOid: 'new_sha_101',
+    })
+    resolveRefresh(refreshed101)
+    const ok = await refreshPromise
+    expect(ok).toBe(true)
+
+    // Active PR must stay on 202
+    expect(store.prKey).toBe('acme/stroll#202')
+    expect(store.pr?.title).toBe('PR 202')
+
+    // Background tab metadata and cache for 101 should be updated
+    const tab101 = store.openTabs.find((t) => t.key === 'acme/stroll#101')
+    expect(tab101?.title).toBe('PR 101 Updated')
+
+    await store.switchToTab('acme/stroll#101')
+    expect(store.prKey).toBe('acme/stroll#101')
+    expect(store.pr?.title).toBe('PR 101 Updated')
+    expect(store.isRefreshingPR).toBe(false)
+  })
+
+  it('does not leak refreshError onto the active PR when a background refresh fails', async () => {
+    const auth = useAuthStore()
+    auth.pat = 'ghp_test_token'
+    const store = useReviewStore()
+
+    const pr101 = makePR({ owner: 'acme', repo: 'stroll', number: 101, title: 'PR 101' })
+    const pr202 = makePR({ owner: 'acme', repo: 'stroll', number: 202, title: 'PR 202' })
+
+    fetchPullRequestMock.mockResolvedValueOnce(pr101)
+    await store.loadPRByRepo('acme', 'stroll', 101)
+    fetchPullRequestMock.mockResolvedValueOnce(pr202)
+    await store.loadPRByRepo('acme', 'stroll', 202)
+
+    await store.switchToTab('acme/stroll#101')
+
+    let rejectRefresh!: (err: Error) => void
+    fetchPullRequestMock.mockImplementationOnce(
+      () =>
+        new Promise<PullRequestData>((_resolve, reject) => {
+          rejectRefresh = reject
+        }),
+    )
+
+    const refreshPromise = store.refreshCurrentPR()
+    await store.switchToTab('acme/stroll#202')
+    expect(store.prKey).toBe('acme/stroll#202')
+
+    rejectRefresh(new Error('Background refresh failed'))
+    const ok = await refreshPromise
+    expect(ok).toBe(false)
+    expect(store.prKey).toBe('acme/stroll#202')
+    expect(store.refreshError).toBeNull()
+  })
 })
