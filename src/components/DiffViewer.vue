@@ -83,12 +83,12 @@ import { buildSplitDiffRows, type SplitDiffRow } from '@/services/splitDiff'
 import { buildGitHubPermalink } from '@/services/suggestions'
 import { useAuthStore } from '@/stores/auth'
 import { useReviewStore } from '@/stores/review'
+import { type SearchCloseMode, useSearchStore } from '@/stores/search'
 import { useSettingsStore } from '@/stores/settings'
 import type { DiffSide, DraftComment, ReviewThread, TourStep } from '@/types/pr'
 import CodeHoverPopover from './CodeHoverPopover.vue'
 import CommentComposer from './CommentComposer.vue'
 import DiffCommentPullout from './DiffCommentPullout.vue'
-import DiffSearchPalette from './DiffSearchPalette.vue'
 import FileCommitsBar from './FileCommitsBar.vue'
 import ImageDiffViewer from './ImageDiffViewer.vue'
 import MarkdownContent from './MarkdownContent.vue'
@@ -102,6 +102,7 @@ const props = defineProps<{
 
 const auth = useAuthStore()
 const review = useReviewStore()
+const search = useSearchStore()
 const settings = useSettingsStore()
 const modF = formatShortcut('Mod+F')
 const altLabel = altKeyLabel()
@@ -573,10 +574,7 @@ function measureSplitOverflow() {
 // and the diff only scrolls when the active match is off-screen.
 const diffSurfaceRef = ref<HTMLElement | null>(null)
 const unifiedScrollRef = ref<HTMLElement | null>(null)
-const searchPaletteRef = ref<InstanceType<typeof DiffSearchPalette> | null>(null)
-const searchOpen = ref(false)
-const searchQuery = ref('')
-const activeMatchIdx = ref(0)
+const isFileSearchOpen = computed(() => search.open && search.scope === 'file')
 const lingerMatchKey = ref<string | null>(null)
 let lingerTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -609,11 +607,11 @@ const gapIdByLineKey = computed(() => {
 })
 
 const searchMatches = computed(() =>
-  searchOpen.value ? findDiffMatches(allDiffLines.value, searchQuery.value) : [],
+  isFileSearchOpen.value ? findDiffMatches(allDiffLines.value, search.query) : [],
 )
 const searchMatchSet = computed(() => new Set(searchMatches.value.map((m) => m.line.key)))
 const activeMatchKey = computed(
-  () => searchMatches.value[activeMatchIdx.value]?.line.key ?? lingerMatchKey.value,
+  () => searchMatches.value[search.activeIndex]?.line.key ?? lingerMatchKey.value,
 )
 
 function getScrollParent(el: HTMLElement | null): HTMLElement {
@@ -724,19 +722,24 @@ async function revealActiveMatch() {
   }
 }
 
-watch(searchMatches, (matches) => {
-  if (!searchSession || matches.length === 0) {
-    activeMatchIdx.value = 0
-    return
-  }
-  activeMatchIdx.value = pickStartMatchIndex(
-    matches.map((m) => lineIndexByKey.value.get(m.line.key) ?? 0),
-    searchSession.anchorLineIdx,
-  )
-})
+watch(
+  searchMatches,
+  (matches) => {
+    search.setFileMatches(matches)
+    if (!searchSession || matches.length === 0) {
+      search.activeIndex = 0
+      return
+    }
+    search.activeIndex = pickStartMatchIndex(
+      matches.map((m) => lineIndexByKey.value.get(m.line.key) ?? 0),
+      searchSession.anchorLineIdx,
+    )
+  },
+  { immediate: true },
+)
 
 watch(activeMatchKey, (key) => {
-  if (searchOpen.value && key) void revealActiveMatch()
+  if (isFileSearchOpen.value && key) void revealActiveMatch()
 })
 
 function selectedTextInDiff(): string {
@@ -747,14 +750,8 @@ function selectedTextInDiff(): string {
   return anchor && diffSurfaceRef.value?.contains(anchor) ? text : ''
 }
 
-function openDiffSearch() {
-  if (searchOpen.value) {
-    searchPaletteRef.value?.focusInput()
-    return
-  }
-  const prefill = selectedTextInDiff()
-  if (prefill) searchQuery.value = prefill
-
+function startFileSearchSession() {
+  if (searchSession) return
   const scroller = getScrollParent(diffSurfaceRef.value)
   searchSession = {
     scroller,
@@ -767,7 +764,15 @@ function openDiffSearch() {
   }
   if (lingerTimer) clearTimeout(lingerTimer)
   lingerMatchKey.value = null
-  searchOpen.value = true
+}
+
+function openDiffSearch() {
+  if (isFileSearchOpen.value) {
+    search.requestFocus()
+    return
+  }
+  const prefill = search.open ? undefined : selectedTextInDiff()
+  search.openSearch('file', prefill)
 }
 
 /**
@@ -775,7 +780,7 @@ function openDiffSearch() {
  * dismiss: close where you are.
  * cancel: undo every unfold/view switch and return to the original scroll position.
  */
-async function closeDiffSearch(mode: 'confirm' | 'dismiss' | 'cancel') {
+async function endFileSearchSession(mode: SearchCloseMode) {
   const session = searchSession
   if (!session) return
   const keepKey = mode === 'cancel' ? null : (activeMatchKey.value ?? null)
@@ -783,7 +788,6 @@ async function closeDiffSearch(mode: 'confirm' | 'dismiss' | 'cancel') {
   const keepRow = keepKey ? findLineRow(keepKey) : null
   const keepTopBefore = keepRow?.getBoundingClientRect().top ?? null
 
-  searchOpen.value = false
   searchSession = null
 
   // Fold back the gaps that were only opened to preview other matches.
@@ -815,6 +819,28 @@ async function closeDiffSearch(mode: 'confirm' | 'dismiss' | 'cancel') {
     }, 1500)
   }
 }
+
+watch(
+  isFileSearchOpen,
+  (isOpen) => {
+    if (isOpen) {
+      startFileSearchSession()
+    } else if (searchSession) {
+      void endFileSearchSession(search.open ? 'cancel' : search.lastCloseMode)
+    }
+  },
+  { immediate: true },
+)
+
+watch(
+  () => props.step.file.path,
+  () => {
+    if (isFileSearchOpen.value) {
+      searchSession = null
+      search.close('dismiss')
+    }
+  },
+)
 
 function handleDiffKeydown(e: KeyboardEvent) {
   if (isModKey(e) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'f') {
@@ -853,6 +879,11 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', handleDiffKeydown)
+  if (isFileSearchOpen.value) {
+    searchSession = null
+    search.close('dismiss')
+  }
+  search.setFileMatches([])
   if (lingerTimer) clearTimeout(lingerTimer)
   if (flashPreviewTimer) clearTimeout(flashPreviewTimer)
   splitResizeObserver?.disconnect()
@@ -964,9 +995,9 @@ function inlineChangeClass(
 
 const searchMatchRangesByKey = computed(() => {
   const map = new Map<string, SearchMatchRange[]>()
-  const q = searchQuery.value.trim()
-  if (!q || (!searchOpen.value && !lingerMatchKey.value)) return map
-  if (searchOpen.value) {
+  const q = search.query.trim()
+  if (!q || (!isFileSearchOpen.value && !lingerMatchKey.value)) return map
+  if (isFileSearchOpen.value) {
     for (const m of searchMatches.value) {
       const ranges = findLineMatchRanges(m.line.content, q)
       if (ranges.length > 0) map.set(m.line.key, ranges)
@@ -2079,11 +2110,11 @@ const splitFilePath = computed(() => {
             data-diff-search-toggle
             class="inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition-colors"
             :class="
-              searchOpen
+              isFileSearchOpen
                 ? 'border-terra-border bg-terra-soft text-terra-text'
                 : 'border-border bg-canvas text-ink-muted hover:bg-canvas-elevated hover:text-ink'
             "
-            @click="searchOpen ? closeDiffSearch('dismiss') : openDiffSearch()"
+            @click="isFileSearchOpen ? search.close('dismiss') : openDiffSearch()"
           >
             <Search class="h-3 w-3" />
           </button>
@@ -2291,17 +2322,6 @@ const splitFilePath = computed(() => {
     </div>
 
     <!-- Isolated Diff Surface -->
-    <!-- Find-in-file palette (teleported, floats over the diff) -->
-    <DiffSearchPalette
-      ref="searchPaletteRef"
-      v-model:query="searchQuery"
-      v-model:active-index="activeMatchIdx"
-      :open="searchOpen"
-      :matches="searchMatches"
-      @confirm="closeDiffSearch('confirm')"
-      @dismiss="closeDiffSearch('dismiss')"
-      @cancel="closeDiffSearch('cancel')"
-    />
 
     <div
       ref="diffSurfaceRef"
