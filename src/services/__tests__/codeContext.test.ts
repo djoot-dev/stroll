@@ -1,7 +1,9 @@
-import { describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { MOCK_PR } from '@/data/mockPR'
 import {
   buildPRSymbolIndex,
+  clearRepoSymbolCache,
+  DEFAULT_SNIPPET_LINES,
   extractImportedSymbolNames,
   findImportBindingForSymbol,
   findImportSpecifierForSymbol,
@@ -11,6 +13,8 @@ import {
   resolveHoverSymbolWithRepoFallback,
 } from '@/services/codeContext'
 import { buildDiffSegments } from '@/services/diffParser'
+import * as native from '@/services/native'
+import type { PRFile } from '@/types/pr'
 
 describe('codeContext', () => {
   it('indexes PR symbols, detects modified definitions, and finds cross-file usages', () => {
@@ -204,5 +208,143 @@ import {
     expect(vueHit).not.toBeNull()
     expect(vueHit?.declaration.kind).toBe('component')
     expect(vueHit?.declaration.path).toBe('src/components/WebhookEndpointCard.vue')
+  })
+
+  it('flags long declarations as modified when edits happen past DEFAULT_SNIPPET_LINES', () => {
+    const sharedPrefix = Array.from({ length: DEFAULT_SNIPPET_LINES + 4 }, (_, i) => `  const step${i} = ${i}`)
+    const baseContent = [
+      'export function longWorkflow() {',
+      ...sharedPrefix,
+      '  return step0 + 1',
+      '}',
+      '',
+      'export function untouchedLong() {',
+      ...sharedPrefix,
+      '  return step0',
+      '}',
+    ].join('\n')
+    const headContent = [
+      'export function longWorkflow() {',
+      ...sharedPrefix,
+      '  return step0 + 2',
+      '}',
+      '',
+      'export function untouchedLong() {',
+      ...sharedPrefix,
+      '  return step0',
+      '}',
+    ].join('\n')
+
+    const longFile: PRFile = {
+      path: 'src/workflow.ts',
+      status: 'modified',
+      additions: 1,
+      deletions: 1,
+      patch: '',
+      baseContent,
+      headContent,
+      language: 'typescript',
+    }
+
+    const index = buildPRSymbolIndex([longFile])
+    const modifiedDecl = resolveHoverSymbol('longWorkflow', longFile, [longFile], index)?.declaration
+    const unchangedDecl = resolveHoverSymbol('untouchedLong', longFile, [longFile], index)?.declaration
+
+    expect(modifiedDecl?.isModifiedInPR).toBe(true)
+    expect(modifiedDecl?.headSnippet).toBe(modifiedDecl?.baseSnippet)
+    expect(unchangedDecl?.isModifiedInPR).toBe(false)
+  })
+})
+
+describe('resolveHoverSymbolWithRepoFallback caching', () => {
+  beforeEach(() => {
+    clearRepoSymbolCache()
+    vi.restoreAllMocks()
+  })
+
+  it('memoizes native resolveRepoSymbol calls across repeated hovers and invalidates on cacheVersion change', async () => {
+    vi.spyOn(native, 'isTauriRuntime').mockReturnValue(true)
+    const resolveSpy = vi.spyOn(native, 'resolveRepoSymbol').mockResolvedValue({
+      name: 'ExternalHelper',
+      kind: 'function',
+      path: 'src/external.ts',
+      line: 10,
+      language: 'typescript',
+      docComment: null,
+      snippet: 'export function ExternalHelper() {}',
+      totalLines: 1,
+    })
+
+    const file: PRFile = {
+      path: 'src/consumer.ts',
+      status: 'modified',
+      additions: 1,
+      deletions: 0,
+      patch: '',
+      baseContent: '',
+      headContent: `import { ExternalHelper } from './external'\nExternalHelper()`,
+      language: 'typescript',
+    }
+    const index = buildPRSymbolIndex([file])
+
+    const first = await resolveHoverSymbolWithRepoFallback(
+      'ExternalHelper',
+      file,
+      [file],
+      index,
+      '/repo',
+      null,
+      'sha-1',
+    )
+    const second = await resolveHoverSymbolWithRepoFallback(
+      'ExternalHelper',
+      file,
+      [file],
+      index,
+      '/repo',
+      null,
+      'sha-1',
+    )
+
+    expect(first?.declaration.path).toBe('src/external.ts')
+    expect(second?.declaration.path).toBe('src/external.ts')
+    expect(resolveSpy).toHaveBeenCalledTimes(1)
+
+    // Different cacheVersion re-queries native resolver
+    await resolveHoverSymbolWithRepoFallback(
+      'ExternalHelper',
+      file,
+      [file],
+      index,
+      '/repo',
+      null,
+      'sha-2',
+    )
+    expect(resolveSpy).toHaveBeenCalledTimes(2)
+  })
+
+  it('caches null misses so hovering an unresolvable symbol does not re-parse repeatedly', async () => {
+    vi.spyOn(native, 'isTauriRuntime').mockReturnValue(true)
+    const resolveSpy = vi.spyOn(native, 'resolveRepoSymbol').mockResolvedValue(null)
+
+    const file: PRFile = {
+      path: 'src/consumer.ts',
+      status: 'modified',
+      additions: 1,
+      deletions: 0,
+      patch: '',
+      baseContent: '',
+      headContent: `import { MissingSym } from './missing'\nMissingSym()`,
+      language: 'typescript',
+    }
+    const index = buildPRSymbolIndex([file])
+
+    expect(
+      await resolveHoverSymbolWithRepoFallback('MissingSym', file, [file], index, '/repo', null, 'sha-1'),
+    ).toBeNull()
+    expect(
+      await resolveHoverSymbolWithRepoFallback('MissingSym', file, [file], index, '/repo', null, 'sha-1'),
+    ).toBeNull()
+    expect(resolveSpy).toHaveBeenCalledTimes(1)
   })
 })

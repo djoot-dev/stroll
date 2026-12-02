@@ -194,8 +194,15 @@ function clearHoverTimers() {
 }
 
 function closePopoverImmediately() {
+  hoverRequestSeq += 1
   clearHoverTimers()
   hoverState.value = null
+}
+
+function dismissPopoverOnScroll() {
+  if (hoverState.value || hoverOpenTimer !== null) {
+    closePopoverImmediately()
+  }
 }
 
 /** Line (in this file) of the "Used in" popover entry under the pointer. */
@@ -385,12 +392,14 @@ function handleEsc(e: KeyboardEvent) {
 onMounted(() => {
   window.addEventListener('keydown', handleEsc)
   window.addEventListener('mouseup', handleWindowMouseUp)
+  window.addEventListener('scroll', dismissPopoverOnScroll, { passive: true })
 })
 
 onBeforeUnmount(() => {
   clearHoverTimers()
   window.removeEventListener('keydown', handleEsc)
   window.removeEventListener('mouseup', handleWindowMouseUp)
+  window.removeEventListener('scroll', dismissPopoverOnScroll)
 })
 
 const symbolIndex = computed(() => buildPRSymbolIndex(review.pr?.files ?? []))
@@ -507,6 +516,7 @@ function syncSplitSideScroll(side: 'left' | 'right', scrollLeft: number) {
 function handleSplitTrackScroll(side: 'left' | 'right') {
   const track = side === 'left' ? splitLeftTrackRef.value : splitRightTrackRef.value
   if (!track) return
+  dismissPopoverOnScroll()
   syncSplitSideScroll(side, track.scrollLeft)
 }
 
@@ -526,6 +536,7 @@ function handleSplitCellWheel(event: WheelEvent, side: 'left' | 'right') {
   const maxScroll = track.scrollWidth - track.clientWidth
   const nextLeft = Math.max(0, Math.min(maxScroll, track.scrollLeft + dx))
   if (track.scrollLeft !== nextLeft) {
+    dismissPopoverOnScroll()
     track.scrollLeft = nextLeft
   }
   syncSplitSideScroll(side, nextLeft)
@@ -1268,11 +1279,20 @@ function handleLineMouseEnter(line: DiffLine, hunkLines: DiffLine[], lineIdx: nu
     line.type === 'add' ? getReplacedLinesForAddedLine(hunkLines, lineIdx).length : 0
 }
 
+function canBlameLine(line: DiffLine): boolean {
+  return Boolean(
+    review.currentRepoPath &&
+      isTauriRuntime() &&
+      line.type === 'context' &&
+      line.oldLineNumber != null,
+  )
+}
+
 async function fetchBlameForLine(line: DiffLine): Promise<GitBlameInfo | null> {
-  const repoPath = review.currentRepoPath
-  if (!repoPath || !isTauriRuntime() || line.type !== 'context' || line.oldLineNumber == null) {
+  if (!canBlameLine(line)) {
     return null
   }
+  const repoPath = review.currentRepoPath!
   const filePath = props.step.file.previousPath ?? props.step.file.path
   const refOid = review.pr?.baseRefOid ?? ''
   const cacheKey = `${repoPath}:${filePath}:${refOid}:${line.oldLineNumber}`
@@ -1282,11 +1302,49 @@ async function fetchBlameForLine(line: DiffLine): Promise<GitBlameInfo | null> {
   const info = await gitBlameLine({
     repoPath,
     filePath,
-    line: line.oldLineNumber,
+    line: line.oldLineNumber!,
     refOid: refOid || undefined,
   })
   blameCache.set(cacheKey, info)
   return info
+}
+
+function handleContextLineMouseEnter(event: MouseEvent, line: DiffLine) {
+  if (isDraggingSelection.value) return
+  if (settings.requireAltForHover && !event.altKey) return
+  if (!canBlameLine(line)) return
+
+  if (hoverOpenTimer !== null) {
+    window.clearTimeout(hoverOpenTimer)
+    hoverOpenTimer = null
+  }
+  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
+  const anchorX = event.clientX
+  const reqId = ++hoverRequestSeq
+
+  hoverOpenTimer = window.setTimeout(async () => {
+    const blame = await fetchBlameForLine(line)
+    if (reqId !== hoverRequestSeq || !blame) return
+    hoverState.value = {
+      info: null,
+      blame,
+      replacedLines: [],
+      x: anchorX,
+      y: rect.bottom,
+    }
+  }, 350)
+}
+
+function handleContextLineMouseLeave() {
+  if (hoverOpenTimer !== null) {
+    window.clearTimeout(hoverOpenTimer)
+    hoverOpenTimer = null
+  }
+  if (hoverState.value && !hoverState.value.info && hoverCloseTimer === null) {
+    hoverCloseTimer = window.setTimeout(() => {
+      hoverState.value = null
+    }, 150)
+  }
 }
 
 function handleIdentMouseEnter(
@@ -1312,6 +1370,7 @@ function handleIdentMouseEnter(
         symbolIndex.value,
         review.currentRepoPath,
         csharpTypeIndex.value,
+        review.pr?.headRefOid ?? '',
       ),
       fetchBlameForLine(line),
     ])
@@ -1340,10 +1399,8 @@ function handleIdentMouseLeave() {
 }
 
 function handlePopoverMouseEnter() {
-  if (hoverCloseTimer !== null) {
-    window.clearTimeout(hoverCloseTimer)
-    hoverCloseTimer = null
-  }
+  hoverRequestSeq += 1
+  clearHoverTimers()
 }
 
 function handlePopoverMouseLeave() {
@@ -1746,6 +1803,7 @@ function updateStickyHeaderState() {
 }
 
 function handleStepScroll() {
+  dismissPopoverOnScroll()
   updateStickyHeaderState()
   if (headerScrollEl) {
     review.setStepScrollTop(props.step.file.path, headerScrollEl.scrollTop)
@@ -2665,6 +2723,7 @@ const splitFilePath = computed(() => {
             { 'select-none': isDraggingSelection },
           ]"
           :style="{ fontSize: `${settings.codeFontSize}px`, tabSize: settings.tabSize }"
+          @scroll.passive="dismissPopoverOnScroll"
         >
           <!--
             Rows share a track as wide as the longest line (never narrower than
@@ -2747,6 +2806,8 @@ const splitFilePath = computed(() => {
                               ? 'whitespace-pre-wrap [overflow-wrap:anywhere]'
                               : 'overflow-x-hidden whitespace-pre'
                           "
+                          @mouseenter="handleContextLineMouseEnter($event, cellLine)"
+                          @mouseleave="handleContextLineMouseLeave"
                         ><template
                           v-for="(pt, pIdx) in lineTokenParts(cellLine)"
                           :key="pIdx"
@@ -2893,6 +2954,8 @@ const splitFilePath = computed(() => {
                   <pre
                     class="flex-1 pr-4 text-ink"
                     :class="settings.wrapLines ? 'min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]' : 'whitespace-pre'"
+                    @mouseenter="handleContextLineMouseEnter($event, line)"
+                    @mouseleave="handleContextLineMouseLeave"
                   ><template
                     v-for="(pt, pIdx) in lineTokenParts(line)"
                     :key="pIdx"
@@ -3084,6 +3147,8 @@ const splitFilePath = computed(() => {
                             ? 'whitespace-pre-wrap [overflow-wrap:anywhere]'
                             : 'overflow-x-hidden whitespace-pre'
                         "
+                        @mouseenter="handleContextLineMouseEnter($event, cellLine)"
+                        @mouseleave="handleContextLineMouseLeave"
                       ><template
                         v-for="(pt, pIdx) in lineTokenParts(cellLine)"
                         :key="pIdx"
@@ -3273,6 +3338,8 @@ const splitFilePath = computed(() => {
                 <pre
                   class="flex-1 pr-4 text-ink"
                   :class="settings.wrapLines ? 'min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]' : 'whitespace-pre'"
+                  @mouseenter="handleContextLineMouseEnter($event, line)"
+                  @mouseleave="handleContextLineMouseLeave"
                 ><template
                   v-for="(pt, pIdx) in lineTokenParts(line)"
                   :key="pIdx"
