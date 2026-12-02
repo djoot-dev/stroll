@@ -42,8 +42,8 @@ cargo check --manifest-path src-tauri/Cargo.toml   # Verify Rust backend compile
 
 - **Unit Tests & Build:** Run `bun run test` and `bun run build` after code changes (and `cargo check --manifest-path src-tauri/Cargo.toml` when touching `src-tauri/`).
 - **Mandatory Visual Verification for UI/UX Changes:** Any change affecting UI, styling, layout, components, or user-facing behavior (`src/components/`, `src/App.vue`, `src/style.css`, `index.html`, or UI state) **must** be visually verified in a live browser before finishing:
-  1. Start the Vite dev server (`bun run dev`, which serves `http://localhost:1420` with `strictPort: true`).
-  2. Open `http://localhost:1420` in the browser (via the browser subagent) — offline demo mode (`src/data/mockPR.ts`) loads automatically without a GitHub PAT, and browser fallbacks handle Tauri APIs.
+  1. Start your own Vite dev server from the current workspace (`bun run dev`, which defaults to port `1420` with `strictPort: true`; if `1420` is already in use, pass an explicit free port such as `bun run dev -- --port <PORT>`).
+  2. Check the exact `Local: http://localhost:<PORT>/` URL printed by the dev server you started and open **that exact port** in the browser (via the browser subagent) — never blindly assume `1420` or verify against a pre-existing server from another session/worktree. Offline demo mode (`src/data/mockPR.ts`) loads automatically without a GitHub PAT, and browser fallbacks handle Tauri APIs.
   3. Inspect the rendered UI, exercise the modified flows/states (modals, popovers, themes, responsive layout), and verify there are no visual regressions or console/runtime errors.
 
 ## Git Workflow
