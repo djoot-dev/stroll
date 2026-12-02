@@ -229,7 +229,7 @@ fn resolve_tsconfig_aliases(
                 .iter()
                 .filter_map(|(k, v)| v.as_array().map(|arr| (k.as_str(), arr)))
                 .collect();
-            entries.sort_by(|(a, _), (b, _)| b.len().cmp(&a.len()));
+            entries.sort_by_key(|(a, _)| std::cmp::Reverse(a.len()));
 
             for (pattern, targets) in entries {
                 for target_val in targets {
@@ -361,7 +361,7 @@ fn resolve_vite_aliases(dir: &Path, canonical_root: &Path, spec: &str) -> Option
         }
 
         // Prefer longest alias prefix first
-        aliases.sort_by(|(a, _), (b, _)| b.len().cmp(&a.len()));
+        aliases.sort_by_key(|(a, _)| std::cmp::Reverse(a.len()));
         for (alias_key, rep) in aliases {
             let key_no_slash = alias_key.trim_end_matches('/');
             if spec == key_no_slash || spec.starts_with(&format!("{key_no_slash}/")) {

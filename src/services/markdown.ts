@@ -170,6 +170,7 @@ function renderInline(raw: string, repoContext?: { owner: string; repo: string }
 
       html = applyEmphasis(html)
 
+      // eslint-disable-next-line no-control-regex
       return html.replace(/\u0000MDTAG(\d+)\u0000/g, (_m, id: string) => tokens[Number(id)] ?? '')
     })
     .join('')

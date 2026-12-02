@@ -941,7 +941,7 @@ function parseParameterList(rawInside: string, lang: LocalLangFamily): ParsedPar
       result.push({ name: rawName, typeAnnotation, isFieldProperty: false, lineOffset })
     } else if (lang === 'python') {
       if (trimmed === '/' || trimmed === '*') continue
-      let rest = trimmed.replace(/^\*{1,2}/, '').trim()
+      const rest = trimmed.replace(/^\*{1,2}/, '').trim()
       if (rest === 'self' || rest === 'cls') continue
       const eqIdx = findTopLevelChar(rest, '=')
       const beforeEq = (eqIdx >= 0 ? rest.slice(0, eqIdx) : rest).trim()

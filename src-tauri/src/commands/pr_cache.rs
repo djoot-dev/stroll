@@ -153,7 +153,7 @@ fn collect_and_prune(
     }
 
     // Most recently accessed first.
-    active.sort_by(|a, b| b.modified.cmp(&a.modified));
+    active.sort_by_key(|a| std::cmp::Reverse(a.modified));
 
     let mut total_bytes: u64 = active.iter().map(|m| m.size).sum();
     while active.len() > max_entries || (total_bytes > max_bytes && active.len() > 1) {

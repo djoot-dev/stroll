@@ -19,5 +19,7 @@
     ) {
       document.documentElement.classList.add('diff-palette-' + parsed.diffColorPalette)
     }
-  } catch (e) {}
+  } catch (_e) {
+    /* ignore storage errors */
+  }
 })()

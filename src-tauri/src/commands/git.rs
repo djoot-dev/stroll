@@ -68,15 +68,14 @@ pub fn parse_remote_owner_repo(remote_url: &str) -> Option<String> {
         // Strip authority (user@host:port) up to first '/'
         let slash_idx = rest.find('/')?;
         &rest[slash_idx + 1..]
-    } else if let Some(colon_idx) = trimmed.find(':') {
+    } else {
+        let colon_idx = trimmed.find(':')?;
         // SCP-like SSH syntax: git@host:owner/repo.git
         let prefix = &trimmed[..colon_idx];
         if prefix.contains('/') || prefix.is_empty() {
             return None;
         }
         &trimmed[colon_idx + 1..]
-    } else {
-        return None;
     };
 
     let cleaned = path_part.trim_matches('/');

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { BookmarkPlus, FileDiff, X } from '@lucide/vue'
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import {
   CONVENTIONAL_PREFIXES,
   applyConventionalPrefix,
@@ -17,7 +17,6 @@ const props = defineProps<{
   line: number
   side: 'LEFT' | 'RIGHT'
   startLine?: number
-  startSide?: 'LEFT' | 'RIGHT'
   originalCode?: string
   /** Comment targets the whole file rather than a line range. */
   fileLevel?: boolean
@@ -30,7 +29,14 @@ const emit = defineEmits<{
   (e: 'cancel'): void
 }>()
 
-const body = ref(props.initialBody ?? '')
+const body = ref('')
+watch(
+  () => props.initialBody,
+  (next) => {
+    body.value = next ?? ''
+  },
+  { immediate: true },
+)
 const isEditing = computed(() => props.initialBody !== undefined)
 const verb = computed(() => (isEditing.value ? 'Edit' : 'Add'))
 const confirmDiscard = ref(false)

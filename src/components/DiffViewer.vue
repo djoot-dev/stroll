@@ -18,7 +18,6 @@ import {
   Filter,
   Image as ImageIcon,
   Link2,
-  Loader2,
   Maximize2,
   MessageSquare,
   MessageSquarePlus,
