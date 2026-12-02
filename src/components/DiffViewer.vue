@@ -36,11 +36,16 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch 
 import {
   buildPRSymbolIndex,
   createHoverableSymbols,
+  createHoverableSymbolsForDeclaration,
   expandDeclarationSnippets,
   extractImportedSymbolNames,
   getEnclosingScope,
   getReplacedLinesForAddedLine,
+  navigateHoverStack,
+  popHoverStack,
+  pushHoverStack,
   resolveHoverSymbolWithRepoFallback,
+  resolveNestedHoverSymbol,
   type HoverableSymbols,
   type HoverSymbolInfo,
   type SymbolUsage,
@@ -169,13 +174,23 @@ const compactHeaderHeight = ref(0)
 let headerScrollEl: HTMLElement | null = null
 let compactHeaderResizeObserver: ResizeObserver | null = null
 const hoverState = ref<{
-  info: HoverSymbolInfo | null
+  stack: HoverSymbolInfo[]
   blame: GitBlameInfo | null
   replacedLines: string[]
   preferBase: boolean
   x: number
   y: number
 } | null>(null)
+
+const activeHoverInfo = computed<HoverSymbolInfo | null>(() => {
+  const stack = hoverState.value?.stack
+  if (!stack || stack.length === 0) return null
+  return stack[stack.length - 1]
+})
+
+const hoverBreadcrumbs = computed<string[]>(() =>
+  (hoverState.value?.stack ?? []).map((entry) => entry.declaration.name),
+)
 
 const blameCache = new Map<string, GitBlameInfo | null>()
 let hoverRequestSeq = 0
@@ -385,8 +400,26 @@ watch(
 )
 
 function handleEsc(e: KeyboardEvent) {
-  if (e.key === 'Escape' && hoverState.value) {
+  if (!hoverState.value) return
+  if (e.key === 'Escape') {
     closePopoverImmediately()
+    return
+  }
+  if (
+    e.key === 'Backspace' &&
+    hoverState.value.stack.length > 1 &&
+    !(
+      e.target instanceof HTMLInputElement ||
+      e.target instanceof HTMLTextAreaElement ||
+      (e.target as HTMLElement | null)?.isContentEditable
+    )
+  ) {
+    e.preventDefault()
+    hoverRequestSeq += 1
+    hoverState.value = {
+      ...hoverState.value,
+      stack: popHoverStack(hoverState.value.stack),
+    }
   }
 }
 
@@ -459,6 +492,21 @@ const baseHoverableSymbols = computed<HoverableSymbols>(() => {
     for (const name of csharpTypes.keys()) repoNames.add(name)
   }
   return createHoverableSymbols({ index, currentPath, currentContent, repoNames, side: 'base' })
+})
+
+const popoverHoverableSymbols = computed<HoverableSymbols | null>(() => {
+  const active = activeHoverInfo.value
+  if (!active) return null
+  const side =
+    hoverState.value?.preferBase || active.declaration.isRemovedInPR ? 'base' : 'head'
+  return createHoverableSymbolsForDeclaration(
+    active.declaration,
+    review.pr?.files ?? [],
+    symbolIndex.value,
+    review.currentRepoPath,
+    csharpTypeIndex.value,
+    side,
+  )
 })
 
 
@@ -1345,7 +1393,7 @@ function handleContextLineMouseEnter(event: MouseEvent, line: DiffLine) {
     const blame = await fetchBlameForLine(line)
     if (reqId !== hoverRequestSeq || !blame) return
     hoverState.value = {
-      info: null,
+      stack: [],
       blame,
       replacedLines: [],
       preferBase: false,
@@ -1360,7 +1408,7 @@ function handleContextLineMouseLeave() {
     window.clearTimeout(hoverOpenTimer)
     hoverOpenTimer = null
   }
-  if (hoverState.value && !hoverState.value.info && hoverCloseTimer === null) {
+  if (hoverState.value && hoverState.value.stack.length === 0 && hoverCloseTimer === null) {
     hoverCloseTimer = window.setTimeout(() => {
       hoverState.value = null
     }, 150)
@@ -1401,7 +1449,7 @@ function handleIdentMouseEnter(
     if (reqId !== hoverRequestSeq) return
     if (!info && !blame) return
     hoverState.value = {
-      info,
+      stack: info ? [info] : [],
       blame,
       replacedLines,
       preferBase,
@@ -1436,17 +1484,56 @@ function handlePopoverMouseLeave() {
 
 function handleExpandSnippet(maxLines: number) {
   const state = hoverState.value
-  if (!state?.info) return
+  if (!state || state.stack.length === 0) return
+  const topIdx = state.stack.length - 1
+  const top = state.stack[topIdx]
+  const nextStack = state.stack.slice()
+  nextStack[topIdx] = {
+    ...top,
+    declaration: expandDeclarationSnippets(
+      top.declaration,
+      maxLines,
+      review.pr?.files ?? [],
+    ),
+  }
   hoverState.value = {
     ...state,
-    info: {
-      ...state.info,
-      declaration: expandDeclarationSnippets(
-        state.info.declaration,
-        maxLines,
-        review.pr?.files ?? [],
-      ),
-    },
+    stack: nextStack,
+  }
+}
+
+async function handleDrillDown(ident: string) {
+  const state = hoverState.value
+  const active = activeHoverInfo.value
+  if (!state || !active) return
+  const reqId = ++hoverRequestSeq
+  const side = state.preferBase || active.declaration.isRemovedInPR ? 'base' : 'head'
+  const resolved = await resolveNestedHoverSymbol(
+    ident,
+    active.declaration,
+    props.step.file.path,
+    review.pr?.files ?? [],
+    symbolIndex.value,
+    review.currentRepoPath,
+    csharpTypeIndex.value,
+    review.pr?.headRefOid ?? '',
+    side,
+  )
+  if (reqId !== hoverRequestSeq || !hoverState.value) return
+  if (!resolved) return
+  hoverState.value = {
+    ...hoverState.value,
+    stack: pushHoverStack(hoverState.value.stack, resolved),
+  }
+}
+
+function handleNavigateBreadcrumb(index: number) {
+  const state = hoverState.value
+  if (!state) return
+  hoverRequestSeq += 1
+  hoverState.value = {
+    ...state,
+    stack: navigateHoverStack(state.stack, index),
   }
 }
 
@@ -3547,10 +3634,13 @@ const splitFilePath = computed(() => {
     <!-- Hover Context Popover -->
     <CodeHoverPopover
       v-if="hoverState"
-      :info="hoverState.info"
-      :blame="hoverState.blame"
-      :replaced-lines="hoverState.replacedLines"
+      :info="activeHoverInfo"
+      :blame="hoverState.stack.length <= 1 ? hoverState.blame : null"
+      :replaced-lines="hoverState.stack.length <= 1 ? hoverState.replacedLines : []"
       :default-show-before="hoverState.preferBase"
+      :breadcrumbs="hoverBreadcrumbs"
+      :hoverable-symbols="popoverHoverableSymbols"
+      :require-alt-for-hover="settings.requireAltForHover"
       :x="hoverState.x"
       :y="hoverState.y"
       @mouseenter="handlePopoverMouseEnter"
@@ -3559,6 +3649,8 @@ const splitFilePath = computed(() => {
       @jump-to-file="handleJumpFromPopover"
       @expand-snippet="handleExpandSnippet"
       @usage-hover="handleUsageHover"
+      @drill-down="handleDrillDown"
+      @navigate-breadcrumb="handleNavigateBreadcrumb"
     />
 
     <!-- Right-side File Comments Pullout -->

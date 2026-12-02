@@ -4,7 +4,7 @@ import ts from 'typescript'
 import * as Vue from 'vue'
 import { createRenderer, defineComponent, nextTick, reactive, ssrContextKey } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { HoverSymbolInfo } from '@/services/codeContext'
+import type { HoverableSymbols, HoverSymbolInfo } from '@/services/codeContext'
 import type { GitBlameInfo } from '@/services/native'
 import CodeHoverPopover from '../CodeHoverPopover.vue'
 import codeHoverPopoverSource from '../CodeHoverPopover.vue?raw'
@@ -172,10 +172,13 @@ describe('CodeHoverPopover', () => {
       innerHeight: 800,
       addEventListener: vi.fn(),
       removeEventListener: vi.fn(),
+      setTimeout: globalThis.setTimeout.bind(globalThis),
+      clearTimeout: globalThis.clearTimeout.bind(globalThis),
     })
   })
 
   afterEach(() => {
+    vi.useRealTimers()
     vi.unstubAllGlobals()
   })
 
@@ -285,6 +288,123 @@ describe('CodeHoverPopover', () => {
     await nextTick()
     const repoJumpBtn = findAll(body, (n) => n.type === 'button' && textOf(n).includes('Jump'))[0]
     expect(repoJumpBtn).toBeUndefined()
+
+    app.unmount()
+  })
+
+  it('hides breadcrumbs at depth 1 and emits drillDown on snippet identifier click or hover dwell', async () => {
+    vi.useFakeTimers()
+    vi.stubGlobal('window', {
+      innerWidth: 1280,
+      innerHeight: 800,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      setTimeout: globalThis.setTimeout.bind(globalThis),
+      clearTimeout: globalThis.clearTimeout.bind(globalThis),
+    })
+
+    const { body, root, createApp } = createMockHost()
+    const onDrillDown = vi.fn()
+    const hoverable: HoverableSymbols = {
+      has: (name) => name === 'Order',
+    }
+
+    const app = createApp(ClientCodeHoverPopover, {
+      info: makeInfo({
+        name: 'OrderService',
+        kind: 'class',
+        path: 'src/services/orderService.ts',
+        line: 10,
+        headSnippet: 'export class OrderService {\n  getOrder(): Order { ... }\n}',
+        baseSnippet: null,
+        isModifiedInPR: false,
+      }),
+      blame: null,
+      replacedLines: [],
+      x: 100,
+      y: 100,
+      breadcrumbs: ['OrderService'],
+      hoverableSymbols: hoverable,
+      requireAltForHover: false,
+      onDrillDown,
+    })
+    app.provide(ssrContextKey, { modules: new Set() })
+    app.mount(root)
+    await nextTick()
+
+    // Breadcrumb bar hidden when only 1 symbol in stack
+    expect(findAll(body, (n) => n.props['data-testid'] === 'hover-breadcrumbs')).toHaveLength(0)
+
+    // Interactive identifier `Order` is rendered in snippet
+    const idents = findAll(body, (n) => n.props['data-testid'] === 'hover-snippet-ident')
+    expect(idents).toHaveLength(1)
+    expect(idents[0]!.props['data-ident']).toBe('Order')
+    expect(textOf(idents[0]!)).toBe('Order')
+
+    // Click drills down immediately
+    ;(idents[0]!.props.onClick as (e: { stopPropagation: () => void }) => void)({
+      stopPropagation: () => {},
+    })
+    expect(onDrillDown).toHaveBeenCalledTimes(1)
+    expect(onDrillDown).toHaveBeenCalledWith('Order')
+
+    // Hovering and leaving before dwell cancels drillDown
+    ;(idents[0]!.props.onMouseenter as (e: { altKey: boolean }) => void)({ altKey: false })
+    vi.advanceTimersByTime(200)
+    ;(idents[0]!.props.onMouseleave as () => void)()
+    vi.advanceTimersByTime(500)
+    expect(onDrillDown).toHaveBeenCalledTimes(1)
+
+    // Dwelling on hover emits drillDown
+    ;(idents[0]!.props.onMouseenter as (e: { altKey: boolean }) => void)({ altKey: false })
+    vi.advanceTimersByTime(450)
+    expect(onDrillDown).toHaveBeenCalledTimes(2)
+    expect(onDrillDown).toHaveBeenLastCalledWith('Order')
+
+    app.unmount()
+  })
+
+  it('renders breadcrumb trail when drilled down and navigates on back or ancestor click', async () => {
+    const { body, root, createApp } = createMockHost()
+    const onNavigateBreadcrumb = vi.fn()
+
+    const app = createApp(ClientCodeHoverPopover, {
+      info: makeInfo({
+        name: 'OrderStatus',
+        kind: 'type',
+        headSnippet: "export type OrderStatus = 'pending' | 'shipped'",
+        baseSnippet: null,
+        isModifiedInPR: false,
+      }),
+      blame: null,
+      replacedLines: [],
+      x: 100,
+      y: 100,
+      breadcrumbs: ['OrderService', 'Order', 'OrderStatus'],
+      hoverableSymbols: { has: () => false },
+      onNavigateBreadcrumb,
+    })
+    app.provide(ssrContextKey, { modules: new Set() })
+    app.mount(root)
+    await nextTick()
+
+    const bar = findAll(body, (n) => n.props['data-testid'] === 'hover-breadcrumbs')
+    expect(bar).toHaveLength(1)
+
+    const ancestorBtns = findAll(body, (n) => n.props['data-testid'] === 'hover-breadcrumb-item')
+    expect(ancestorBtns.map(textOf)).toEqual(['OrderService', 'Order'])
+
+    const currentCrumb = findAll(body, (n) => n.props['data-testid'] === 'hover-breadcrumb-current')
+    expect(currentCrumb.map(textOf)).toEqual(['OrderStatus'])
+
+    // Clicking back steps to index 1 ('Order')
+    const backBtn = findAll(body, (n) => n.props['data-testid'] === 'hover-breadcrumb-back')[0]!
+    ;(backBtn.props.onClick as () => void)()
+    expect(onNavigateBreadcrumb).toHaveBeenCalledWith(1)
+
+    // Clicking first ancestor jumps to index 0 ('OrderService')
+    ;(ancestorBtns[0]!.props.onClick as () => void)()
+    expect(onNavigateBreadcrumb).toHaveBeenCalledWith(0)
 
     app.unmount()
   })
