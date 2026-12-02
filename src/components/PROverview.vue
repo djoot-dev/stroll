@@ -33,7 +33,7 @@ import {
   X,
   XCircle,
 } from '@lucide/vue'
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import {
   parseChecklistProgress,
   renderSafeMarkdown,
@@ -559,6 +559,12 @@ async function handleDeleteIssueComment(commentId: string) {
   }
 }
 
+const isEditingTitle = ref(false)
+const titleDraft = ref('')
+const isSavingTitle = ref(false)
+const titleError = ref<string | null>(null)
+const titleInputRef = ref<HTMLInputElement | null>(null)
+
 const isEditingDescription = ref(false)
 const descriptionDraft = ref('')
 const isSavingDescription = ref(false)
@@ -580,6 +586,9 @@ const canToggleChecklist = computed(() => {
 watch(
   () => (pr.value ? `${pr.value.owner}/${pr.value.repo}#${pr.value.number}` : null),
   () => {
+    isEditingTitle.value = false
+    titleDraft.value = ''
+    titleError.value = null
     isEditingDescription.value = false
     descriptionDraft.value = ''
     descriptionError.value = null
@@ -591,6 +600,48 @@ watch(
     reviewerError.value = null
   },
 )
+
+async function startEditTitle() {
+  if (!pr.value) return
+  titleDraft.value = pr.value.title
+  titleError.value = null
+  isEditingTitle.value = true
+  await nextTick()
+  titleInputRef.value?.focus()
+}
+
+function cancelEditTitle() {
+  if (isSavingTitle.value) return
+  isEditingTitle.value = false
+  titleDraft.value = ''
+  titleError.value = null
+}
+
+async function handleSaveTitle() {
+  if (!pr.value || isSavingTitle.value) return
+  const trimmed = titleDraft.value.trim()
+  if (!trimmed) {
+    titleError.value = 'PR title cannot be empty.'
+    return
+  }
+  if (trimmed === pr.value.title) {
+    isEditingTitle.value = false
+    titleDraft.value = ''
+    titleError.value = null
+    return
+  }
+  isSavingTitle.value = true
+  titleError.value = null
+  try {
+    await review.editPRTitle(trimmed)
+    isEditingTitle.value = false
+    titleDraft.value = ''
+  } catch (err) {
+    titleError.value = err instanceof Error ? err.message : 'Failed to update title'
+  } finally {
+    isSavingTitle.value = false
+  }
+}
 
 async function handleToggleChecklistItem(index: number) {
   if (
@@ -840,9 +891,62 @@ async function handleRerequestReviewer(reviewer: ReviewerSummary) {
           </div>
 
           <!-- PR Title -->
-          <h1 class="text-xl font-bold tracking-tight text-ink">
-            {{ pr.title }}
-          </h1>
+          <form
+            v-if="isEditingTitle"
+            class="space-y-1.5"
+            @submit.prevent="handleSaveTitle"
+          >
+            <div class="flex flex-wrap items-center gap-2">
+              <input
+                ref="titleInputRef"
+                v-model="titleDraft"
+                type="text"
+                aria-label="Pull request title"
+                placeholder="Pull request title…"
+                :disabled="isSavingTitle"
+                class="min-w-0 flex-1 rounded-lg border border-terra-border bg-canvas px-2.5 py-1 text-lg font-bold tracking-tight text-ink focus:outline-none focus:ring-2 focus:ring-terra/30 disabled:opacity-60"
+                @keydown.esc.prevent="cancelEditTitle"
+              />
+              <div class="flex shrink-0 items-center gap-1.5">
+                <button
+                  type="button"
+                  class="rounded-lg border border-border bg-canvas px-2.5 py-1 text-[11px] text-ink-secondary transition-colors hover:bg-canvas-elevated disabled:opacity-40"
+                  :disabled="isSavingTitle"
+                  @click="cancelEditTitle"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  class="inline-flex items-center gap-1 rounded-lg bg-terra px-3 py-1 text-[11px] font-semibold text-white transition-colors hover:bg-terra-hover disabled:opacity-40"
+                  :disabled="isSavingTitle || !titleDraft.trim()"
+                >
+                  <Loader2 v-if="isSavingTitle" class="h-3 w-3 animate-spin" />
+                  <span>{{ isSavingTitle ? 'Saving…' : 'Save' }}</span>
+                </button>
+              </div>
+            </div>
+            <p class="text-[11px] text-ink-faint">
+              {{ pr.isMock ? 'Demo mode: title will be updated locally.' : 'Enter to save · Esc to cancel' }}
+            </p>
+            <p v-if="titleError" role="alert" class="text-xs text-crimson-text">
+              {{ titleError }}
+            </p>
+          </form>
+          <div v-else class="group flex items-start gap-2">
+            <h1 class="text-xl font-bold tracking-tight text-ink">
+              {{ pr.title }}
+            </h1>
+            <button
+              type="button"
+              title="Edit title"
+              aria-label="Edit title"
+              class="mt-1 shrink-0 rounded p-1 text-ink-faint transition-colors hover:bg-canvas-elevated hover:text-ink"
+              @click="startEditTitle"
+            >
+              <Pencil class="h-3.5 w-3.5" />
+            </button>
+          </div>
 
           <!-- Author, Timestamps, Branch Pill & Diff Stats -->
           <div class="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-ink-muted">

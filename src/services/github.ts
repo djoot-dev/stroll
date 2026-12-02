@@ -2134,6 +2134,26 @@ export async function updatePullRequestBody(
   return data.updatePullRequest.pullRequest.body ?? ''
 }
 
+export async function updatePullRequestTitle(
+  pat: string,
+  pullRequestId: string,
+  title: string,
+): Promise<string> {
+  const mutation = `
+    mutation UpdatePullRequestTitle($pullRequestId: ID!, $title: String!) {
+      updatePullRequest(input: { pullRequestId: $pullRequestId, title: $title }) {
+        pullRequest { title }
+      }
+    }
+  `
+  const data = await graphql<{ updatePullRequest: { pullRequest: { title: string } } }>(
+    pat,
+    mutation,
+    { pullRequestId, title },
+  )
+  return data.updatePullRequest.pullRequest.title
+}
+
 export async function closePullRequest(pat: string, pullRequestId: string): Promise<'CLOSED'> {
   const mutation = `
     mutation ClosePullRequest($pullRequestId: ID!) {
