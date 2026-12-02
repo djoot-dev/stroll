@@ -98,7 +98,7 @@ import FileCommitsBar from './FileCommitsBar.vue'
 import ImageDiffViewer from './ImageDiffViewer.vue'
 import MarkdownContent from './MarkdownContent.vue'
 import MarkdownDiffPreview from './MarkdownDiffPreview.vue'
-import ReferencedContextCard from './ReferencedContextCard.vue'
+import RelatedFilesBar from './RelatedFilesBar.vue'
 import ReviewThreadCard from './ReviewThreadCard.vue'
 
 const props = defineProps<{
@@ -2231,6 +2231,9 @@ const splitFilePath = computed(() => {
         </p>
       </div>
 
+      <!-- Related PR Files Strip (Paired test/impl, Used by, Imports) -->
+      <RelatedFilesBar :step="step" />
+
       <!-- Tier 2: Dedicated Action Bar -->
       <div class="mt-3 border-t border-border/70 pt-2.5">
         <FileCommitsBar :path="step.file.path" :step-index="step.stepIndex">
@@ -2414,16 +2417,6 @@ const splitFilePath = computed(() => {
           <X class="h-3.5 w-3.5" />
         </button>
       </div>
-    </div>
-
-    <!-- Referenced PR Context Cards -->
-    <div v-if="step.referencedContexts.length > 0" class="space-y-2">
-      <ReferencedContextCard
-        v-for="ctx in step.referencedContexts"
-        :key="ctx.sourcePath"
-        :context="ctx"
-        @jump-to-file="(p, line) => (line ? review.goToFileLine(p, line) : review.goToFile(p))"
-      />
     </div>
 
     <!-- File-level Comments (threads + drafts + composer) -->
