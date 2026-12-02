@@ -522,25 +522,32 @@ export function applyInlineDiffsToHunk<T extends DiffLineLike>(lines: T[]): void
 const QUALIFIER_BEFORE_RE = /([A-Za-z_$][\w$]*)[ \t]*(\.|::)[ \t]*$/
 const CALL_OR_GENERIC_AFTER_RE = /^[ \t]*[(<]/
 
+export interface TokenSymbolLookup {
+  has(name: string, ctx?: { isMemberAccess?: boolean; qualifier?: string | null }): boolean
+}
+
 /**
  * Hover key for the identifier `piece` at [start, end) in `lineText`. Member accesses
- * (`Status.Active`, `Limits::MAX`) that aren't calls try the qualified name first so
- * enum members and type-scoped constants resolve; otherwise the bare name is used.
+ * (`Status.Active`, `Limits::MAX`, `this.rateLimiter`) that aren't calls try the qualified
+ * name first so enum members, type-scoped constants, and class fields resolve; otherwise the
+ * bare name is checked with member-access context so `obj.id` doesn't falsely match a local `id`.
  */
 function resolveHoverIdent(
   lineText: string,
   start: number,
   end: number,
   piece: string,
-  symbolIndex: { has(name: string): boolean },
+  symbolIndex: TokenSymbolLookup,
 ): string | null {
   const before = lineText.slice(Math.max(0, start - 128), start)
   const q = QUALIFIER_BEFORE_RE.exec(before)
-  if (q && !CALL_OR_GENERIC_AFTER_RE.test(lineText.slice(end))) {
+  const isCallOrGeneric = CALL_OR_GENERIC_AFTER_RE.test(lineText.slice(end))
+  if (q && !isCallOrGeneric) {
     const qualified = `${q[1]}${q[2]}${piece}`
     if (symbolIndex.has(qualified)) return qualified
   }
-  return piece.length >= 2 && symbolIndex.has(piece) ? piece : null
+  const ctx = q ? { isMemberAccess: true, qualifier: q[1] } : { isMemberAccess: false, qualifier: null }
+  return piece.length >= 2 && symbolIndex.has(piece, ctx) ? piece : null
 }
 
 /**
@@ -549,7 +556,7 @@ function resolveHoverIdent(
  */
 export function buildLineTokenParts(
   spans: HighlightSpan[],
-  symbolIndex: { has(name: string): boolean },
+  symbolIndex: TokenSymbolLookup,
   inlineChanges?: InlineChangeRange[],
 ): DiffTokenPart[] {
   const parts: DiffTokenPart[] = []

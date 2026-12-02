@@ -162,11 +162,25 @@ function handleSnippetIdentClick(ident: string) {
   emit('drillDown', ident)
 }
 
-const KIND_LABELS: Record<string, string> = { enumMember: 'enum member' }
+const KIND_LABELS: Record<string, string> = {
+  enumMember: 'enum member',
+  parameter: 'param',
+  variable: 'local',
+  field: 'field',
+  method: 'method',
+}
 
 const kindLabel = computed(() =>
   props.info ? (KIND_LABELS[props.info.declaration.kind] ?? props.info.declaration.kind) : '',
 )
+
+const isLocalScopedKind = computed(() => {
+  const kind = props.info?.declaration.kind
+  return kind === 'parameter' || kind === 'variable' || kind === 'field'
+})
+
+const typeAnnotation = computed(() => props.info?.declaration.typeAnnotation ?? null)
+const scopeLabel = computed(() => props.info?.declaration.scopeLabel ?? null)
 
 const VALUE_NOTES: Record<string, { label: string; title: string }> = {
   implicit: {
@@ -208,6 +222,22 @@ const highlightedValue = computed(() => (constValue.value ? highlightValue(const
 const highlightedBaseValue = computed(() =>
   changedFromValue.value ? highlightValue(changedFromValue.value) : [],
 )
+const highlightedType = computed(() =>
+  typeAnnotation.value ? highlightValue(typeAnnotation.value) : [],
+)
+const tokenizedType = computed(() => {
+  const spans = highlightedType.value
+  if (spans.length === 0) return []
+  const symbols = props.hoverableSymbols
+  if (!symbols) {
+    return spans.map((sp) => ({
+      text: sp.text,
+      className: sp.className,
+      ident: null as string | null,
+    }))
+  }
+  return buildLineTokenParts(spans, symbols)
+})
 
 function formatBlameDate(timestamp: number): string {
   if (!timestamp) return ''
@@ -433,8 +463,8 @@ function splitFilePath(path: string): { dir: string; name: string } {
           <button
             v-if="info.declaration.source !== 'repo'"
             class="inline-flex items-center gap-0.5 rounded-md border border-terra-border bg-terra-soft px-1.5 py-0.5 text-[10px] font-medium text-terra-text transition-colors hover:bg-terra hover:text-white"
-            :title="info.isSameFile ? 'Jump to definition in this file' : 'Jump to definition step'"
-            @click="emit('jumpToFile', info.declaration.path, info.declaration.line)"
+            :title="info.isSameFile ? `Jump to line ${displayLine}` : 'Jump to definition step'"
+            @click="emit('jumpToFile', info.declaration.path, displayLine)"
           >
             <span>Jump</span>
             <ArrowUpRight class="h-3 w-3" />
@@ -489,12 +519,31 @@ function splitFilePath(path: string): { dir: string; name: string } {
         </div>
       </div>
 
+      <!-- Parameter / local variable / field type annotation -->
+      <div
+        v-if="info && typeAnnotation"
+        class="flex items-start gap-2 border-b border-border-muted bg-canvas px-3 py-1.5"
+      >
+        <span class="mt-px shrink-0 font-mono text-[11.5px] font-semibold text-terra">:</span>
+        <div class="min-w-0 flex-1 font-mono text-[11.5px] font-semibold break-words">
+          <template v-for="(pt, pIdx) in tokenizedType" :key="pIdx"><span
+            v-if="pt.ident"
+            data-testid="hover-type-ident"
+            :data-ident="pt.ident"
+            :class="[pt.className, 'cursor-pointer rounded-[2px] underline decoration-terra/40 decoration-dotted underline-offset-2 transition-colors hover:bg-terra-soft/50 hover:decoration-terra']"
+            :title="`Click to inspect ${pt.ident}`"
+            @click.stop="handleSnippetIdentClick(pt.ident)"
+          >{{ pt.text }}</span><span v-else :class="pt.className">{{ pt.text }}</span></template>
+        </div>
+      </div>
+
       <!-- Location -->
       <div
         v-if="info"
-        class="border-b border-border-muted bg-canvas px-3 py-1 font-mono text-[10px] text-ink-muted"
+        class="flex items-center justify-between gap-2 border-b border-border-muted bg-canvas px-3 py-1 font-mono text-[10px] text-ink-muted"
       >
-        {{ info.declaration.path }}:{{ displayLine }}
+        <span class="truncate">{{ info.declaration.path }}:{{ displayLine }}</span>
+        <span v-if="scopeLabel" class="shrink-0 text-ink-faint">in {{ scopeLabel }}</span>
       </div>
 
       <!-- Leading Doc Comment -->
@@ -567,7 +616,9 @@ function splitFilePath(path: string): { dir: string; name: string } {
           <div class="flex min-w-0 items-center gap-1.5 font-semibold uppercase tracking-wider text-ink-muted">
             <Layers class="h-3 w-3 shrink-0 text-plum-text" />
             <span>
-              Used in {{ totalUsageCount }} PR location{{ totalUsageCount === 1 ? '' : 's' }}
+              Used in {{ totalUsageCount }}
+              {{ isLocalScopedKind ? 'scope' : 'PR' }}
+              location{{ totalUsageCount === 1 ? '' : 's' }}
             </span>
           </div>
           <div class="flex shrink-0 items-center gap-1.5 font-mono text-[10px]">
