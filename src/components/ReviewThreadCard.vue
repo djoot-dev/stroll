@@ -10,7 +10,7 @@ import {
   Quote,
   RotateCcw,
 } from '@lucide/vue'
-import { computed, nextTick, ref } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { appendQuoteToDraft, getCommentQuoteText } from '@/services/quoteReply'
 import { formatShortcut } from '@/services/shortcuts'
 import { extractSuggestionBlocks } from '@/services/suggestions'
@@ -67,7 +67,14 @@ const editingCommentId = ref<string | null>(null)
 const isSavingEdit = ref(false)
 const deletingCommentId = ref<string | null>(null)
 const error = ref<string | null>(null)
-const collapsed = ref(props.thread.isResolved || props.thread.isOutdated)
+const collapsed = ref(false)
+watch(
+  () => props.thread.isResolved || props.thread.isOutdated,
+  (next) => {
+    collapsed.value = next
+  },
+  { immediate: true },
+)
 const applyingSuggestionKey = ref<string | null>(null)
 const appliedSuggestionKeys = ref<Set<string>>(new Set())
 const modEnter = formatShortcut('Mod+Enter')

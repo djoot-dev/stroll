@@ -56,8 +56,16 @@ const emit = defineEmits<{
   (e: 'navigateBreadcrumb', index: number): void
 }>()
 
-const showBefore = ref(Boolean(props.defaultShowBefore))
+const showBefore = ref(false)
 const showReplaced = ref(false)
+
+watch(
+  () => props.defaultShowBefore,
+  (next) => {
+    showBefore.value = Boolean(next)
+  },
+  { immediate: true },
+)
 
 const symbolIdentity = computed(() =>
   props.info

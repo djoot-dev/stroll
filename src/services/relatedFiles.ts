@@ -152,7 +152,6 @@ export function sliceRelatedFiles(
   remaining -= dependents.length
 
   const dependencies = groups.dependencies.slice(0, remaining)
-  remaining -= dependencies.length
 
   const shown = paired.length + dependents.length + dependencies.length
   return {

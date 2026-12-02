@@ -23,7 +23,7 @@ const emit = defineEmits<{
   cancel: []
 }>()
 
-const body = ref(props.initialBody)
+const body = ref('')
 const modEnter = formatShortcut('Mod+Enter')
 
 watch(
@@ -31,6 +31,7 @@ watch(
   (next) => {
     body.value = next
   },
+  { immediate: true },
 )
 
 function handleSave() {
