@@ -43,6 +43,8 @@ export interface SymbolDeclaration {
   /** Full head declaration text when it is already in memory (repo fallback). */
   headFullSnippet?: string | null
   isModifiedInPR: boolean
+  /** True when the symbol existed in the base file but was removed or renamed in the PR. */
+  isRemovedInPR?: boolean
   source?: 'pr' | 'repo'
   /** Value expression of a constant / enum member as written (collapsed, truncated). */
   value?: string | null
@@ -59,9 +61,18 @@ export interface SymbolUsage {
   preview: string
 }
 
+export interface SymbolUsagesResult {
+  usages: SymbolUsage[]
+  total: number
+}
+
+export type HoverSide = 'head' | 'base'
+
 export interface HoverSymbolInfo {
   declaration: SymbolDeclaration
   usages: SymbolUsage[]
+  /** Total matching PR locations (may exceed `usages.length` when capped). */
+  totalUsages?: number
   isSameFile: boolean
 }
 
@@ -460,13 +471,423 @@ export function buildPRSymbolIndex(files: PRFile[]): PRSymbolIndex {
       if (!index.has(name)) index.set(name, [])
       index.get(name)!.push(decl)
     }
+
+    for (const [name, baseInfo] of baseDecls.entries()) {
+      if (headDecls.has(name)) continue
+      const decl: SymbolDeclaration = {
+        name,
+        kind: baseInfo.kind,
+        path: file.path,
+        line: baseInfo.line,
+        language: file.language,
+        docComment: baseInfo.docComment,
+        headSnippet: '',
+        baseSnippet: baseInfo.snippet,
+        headTotalLines: 0,
+        baseTotalLines: baseInfo.totalLines,
+        baseLine: baseInfo.line,
+        isModifiedInPR: true,
+        isRemovedInPR: true,
+        value: null,
+        baseValue: baseInfo.value,
+        valueNote: baseInfo.valueNote,
+        fileLocal: baseInfo.fileLocal,
+      }
+
+      if (!index.has(name)) index.set(name, [])
+      index.get(name)!.push(decl)
+    }
   }
 
   return index
 }
 
+const HASH_COMMENT_LANGUAGES = new Set([
+  'python',
+  'ruby',
+  'shell',
+  'yaml',
+  'toml',
+  'dockerfile',
+])
+
+const HTML_COMMENT_LANGUAGES = new Set(['vue', 'html', 'xml'])
+
 /**
- * Finds call sites / references to `symbolName` across all PR files (excluding the declaration line itself).
+ * Replaces comments and string literal contents with spaces while preserving newlines,
+ * so line-by-line identifier searches skip comments/strings while keeping 1-to-1 line numbers.
+ */
+export function maskCommentsAndStrings(content: string, language: string): string {
+  const lang = language.toLowerCase()
+  const isHashLang = HASH_COMMENT_LANGUAGES.has(lang)
+  const isSql = lang === 'sql'
+  const isRust = lang === 'rust'
+  const isCSharp = lang === 'csharp'
+  const isPython = lang === 'python'
+  const isHtmlLike = HTML_COMMENT_LANGUAGES.has(lang)
+  const supportsBacktickTemplates =
+    lang === 'typescript' || lang === 'javascript' || lang === 'vue' || lang === 'html' || lang === ''
+
+  const len = content.length
+  const out: string[] = new Array(len)
+  let i = 0
+
+  // Stack of brace depths for active JS/TS `${...}` template interpolations.
+  const templateBraceStack: number[] = []
+  // Stack of brace depths for active Python f-string `{...}` interpolations.
+  const pyFStringStack: Array<{ quote: string; depth: number }> = []
+
+  const maskChar = (idx: number) => {
+    out[idx] = content[idx] === '\n' ? '\n' : ' '
+  }
+
+  const scanTemplateString = () => {
+    // Assumes content[i] === '`' or resuming after `}`
+    while (i < len) {
+      const ch = content[i]
+      if (ch === '\\' && i + 1 < len) {
+        maskChar(i)
+        maskChar(i + 1)
+        i += 2
+        continue
+      }
+      if (ch === '`') {
+        maskChar(i)
+        i += 1
+        return
+      }
+      if (supportsBacktickTemplates && ch === '$' && content[i + 1] === '{') {
+        out[i] = ' '
+        out[i + 1] = ' '
+        i += 2
+        templateBraceStack.push(0)
+        return
+      }
+      maskChar(i)
+      i += 1
+    }
+  }
+
+  const scanPythonString = (quote: string, isFString: boolean) => {
+    const qLen = quote.length
+    while (i < len) {
+      if (content[i] === '\\' && i + 1 < len) {
+        maskChar(i)
+        maskChar(i + 1)
+        i += 2
+        continue
+      }
+      if (content.startsWith(quote, i)) {
+        for (let k = 0; k < qLen; k++) maskChar(i + k)
+        i += qLen
+        return
+      }
+      if (isFString && content[i] === '{') {
+        if (content[i + 1] === '{') {
+          maskChar(i)
+          maskChar(i + 1)
+          i += 2
+          continue
+        }
+        out[i] = ' '
+        i += 1
+        pyFStringStack.push({ quote, depth: 0 })
+        return
+      }
+      maskChar(i)
+      i += 1
+    }
+  }
+
+  while (i < len) {
+    const ch = content[i]
+    const next = i + 1 < len ? content[i + 1] : ''
+
+    // Track braces when inside a JS/TS template interpolation `${ ... }`
+    if (templateBraceStack.length > 0) {
+      if (ch === '{') {
+        templateBraceStack[templateBraceStack.length - 1] += 1
+        out[i] = ch
+        i += 1
+        continue
+      }
+      if (ch === '}') {
+        const top = templateBraceStack[templateBraceStack.length - 1]
+        if (top === 0) {
+          templateBraceStack.pop()
+          out[i] = ' '
+          i += 1
+          scanTemplateString()
+          continue
+        }
+        templateBraceStack[templateBraceStack.length - 1] = top - 1
+        out[i] = ch
+        i += 1
+        continue
+      }
+    }
+
+    // Track braces when inside a Python f-string interpolation `{ ... }`
+    if (pyFStringStack.length > 0) {
+      if (ch === '{') {
+        pyFStringStack[pyFStringStack.length - 1].depth += 1
+        out[i] = ch
+        i += 1
+        continue
+      }
+      if (ch === '}') {
+        const top = pyFStringStack[pyFStringStack.length - 1]
+        if (top.depth === 0) {
+          pyFStringStack.pop()
+          out[i] = ' '
+          i += 1
+          scanPythonString(top.quote, true)
+          continue
+        }
+        top.depth -= 1
+        out[i] = ch
+        i += 1
+        continue
+      }
+    }
+
+    // HTML / Vue / XML comments: <!-- ... -->
+    if (isHtmlLike && ch === '<' && content.startsWith('<!--', i)) {
+      const end = content.indexOf('-->', i + 4)
+      const stop = end === -1 ? len : end + 3
+      while (i < stop) {
+        maskChar(i)
+        i += 1
+      }
+      continue
+    }
+
+    // Hash line comments: # ...
+    if (isHashLang && ch === '#') {
+      while (i < len && content[i] !== '\n') {
+        maskChar(i)
+        i += 1
+      }
+      continue
+    }
+
+    // SQL line comments: -- ...
+    if (isSql && ch === '-' && next === '-') {
+      while (i < len && content[i] !== '\n') {
+        maskChar(i)
+        i += 1
+      }
+      continue
+    }
+
+    // C-style line comments: // ...
+    if (!isHashLang && !isSql && ch === '/' && next === '/') {
+      while (i < len && content[i] !== '\n') {
+        maskChar(i)
+        i += 1
+      }
+      continue
+    }
+
+    // Block comments: /* ... */ (supports nested comments in Rust)
+    if (!isHashLang && ch === '/' && next === '*') {
+      maskChar(i)
+      maskChar(i + 1)
+      i += 2
+      let depth = 1
+      while (i < len && depth > 0) {
+        if (isRust && content[i] === '/' && content[i + 1] === '*') {
+          maskChar(i)
+          maskChar(i + 1)
+          i += 2
+          depth += 1
+        } else if (content[i] === '*' && content[i + 1] === '/') {
+          maskChar(i)
+          maskChar(i + 1)
+          i += 2
+          depth -= 1
+        } else {
+          maskChar(i)
+          i += 1
+        }
+      }
+      continue
+    }
+
+    // Rust raw strings: r"...", r#"..."#
+    if (isRust && ch === 'r' && (next === '"' || next === '#')) {
+      let hashes = 0
+      let j = i + 1
+      while (j < len && content[j] === '#') {
+        hashes += 1
+        j += 1
+      }
+      if (j < len && content[j] === '"') {
+        const closing = '"' + '#'.repeat(hashes)
+        while (i <= j) {
+          maskChar(i)
+          i += 1
+        }
+        const end = content.indexOf(closing, i)
+        const stop = end === -1 ? len : end + closing.length
+        while (i < stop) {
+          maskChar(i)
+          i += 1
+        }
+        continue
+      }
+    }
+
+    // C# verbatim strings: @"..." (escaped with "")
+    if (isCSharp && ch === '@' && next === '"') {
+      maskChar(i)
+      maskChar(i + 1)
+      i += 2
+      while (i < len) {
+        if (content[i] === '"') {
+          maskChar(i)
+          i += 1
+          if (i < len && content[i] === '"') {
+            maskChar(i)
+            i += 1
+            continue
+          }
+          break
+        }
+        maskChar(i)
+        i += 1
+      }
+      continue
+    }
+
+    // Python strings (triple-quoted, f-strings, regular quotes)
+    if (isPython && (ch === '"' || ch === "'")) {
+      const prev = i > 0 ? content[i - 1] : ''
+      const prev2 = i > 1 ? content[i - 2] : ''
+      const isFString =
+        ((prev === 'f' || prev === 'F') && !/[A-Za-z0-9_]/.test(prev2)) ||
+        (((prev === 'r' || prev === 'R') && (prev2 === 'f' || prev2 === 'F')) ||
+          ((prev === 'f' || prev === 'F') && (prev2 === 'r' || prev2 === 'R')))
+      const quote = content.startsWith(ch.repeat(3), i) ? ch.repeat(3) : ch
+      for (let k = 0; k < quote.length; k++) maskChar(i + k)
+      i += quote.length
+      scanPythonString(quote, isFString)
+      continue
+    }
+
+    // Triple-quoted strings (C#, Kotlin, Swift, etc.)
+    if ((ch === '"' || ch === "'") && content.startsWith(ch.repeat(3), i)) {
+      const delim = ch.repeat(3)
+      maskChar(i)
+      maskChar(i + 1)
+      maskChar(i + 2)
+      i += 3
+      const end = content.indexOf(delim, i)
+      const stop = end === -1 ? len : end + 3
+      while (i < stop) {
+        maskChar(i)
+        i += 1
+      }
+      continue
+    }
+
+    // Backtick strings / template literals
+    if (ch === '`') {
+      maskChar(i)
+      i += 1
+      scanTemplateString()
+      continue
+    }
+
+    // Single-quoted strings (skip Rust lifetimes like `'a` or `'static`)
+    if (ch === "'") {
+      if (isRust) {
+        // Char literal: `'x'` or `'\n'` or `'\u{...}'`
+        if (next === '\\') {
+          maskChar(i)
+          i += 1
+          while (i < len && content[i] !== "'" && content[i] !== '\n') {
+            if (content[i] === '\\' && i + 1 < len) {
+              maskChar(i)
+              maskChar(i + 1)
+              i += 2
+              continue
+            }
+            maskChar(i)
+            i += 1
+          }
+          if (i < len && content[i] === "'") {
+            maskChar(i)
+            i += 1
+          }
+          continue
+        }
+        if (i + 2 < len && content[i + 2] === "'") {
+          maskChar(i)
+          maskChar(i + 1)
+          maskChar(i + 2)
+          i += 3
+          continue
+        }
+        // Otherwise it's a Rust lifetime (`'a`), leave intact
+        out[i] = ch
+        i += 1
+        continue
+      }
+
+      maskChar(i)
+      i += 1
+      while (i < len && content[i] !== '\n') {
+        if (isSql && content[i] === "'" && content[i + 1] === "'") {
+          maskChar(i)
+          maskChar(i + 1)
+          i += 2
+          continue
+        }
+        if (!isSql && content[i] === '\\' && i + 1 < len) {
+          maskChar(i)
+          maskChar(i + 1)
+          i += 2
+          continue
+        }
+        const cur = content[i]
+        maskChar(i)
+        i += 1
+        if (cur === "'") break
+      }
+      continue
+    }
+
+    // Double-quoted strings
+    if (ch === '"') {
+      maskChar(i)
+      i += 1
+      while (i < len && content[i] !== '\n') {
+        if (content[i] === '\\' && i + 1 < len) {
+          maskChar(i)
+          maskChar(i + 1)
+          i += 2
+          continue
+        }
+        const cur = content[i]
+        maskChar(i)
+        i += 1
+        if (cur === '"') break
+      }
+      continue
+    }
+
+    out[i] = ch
+    i += 1
+  }
+
+  return out.join('')
+}
+
+/**
+ * Finds call sites / references to `symbolName` across all PR files (excluding the declaration
+ * line itself and ignoring matches inside comments or string literals).
+ * Returns up to `limit` sample usages plus the exact `total` count across the PR.
  */
 export function findUsagesInPR(
   symbolName: string,
@@ -474,32 +895,37 @@ export function findUsagesInPR(
   declLine: number,
   files: PRFile[],
   limit = 8,
-): SymbolUsage[] {
+  side: HoverSide = 'head',
+): SymbolUsagesResult {
   const usages: SymbolUsage[] = []
+  let total = 0
   const escaped = symbolName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   const wordRegex = new RegExp(`\\b${escaped}\\b`)
 
   for (const file of files) {
-    const content = file.headContent ?? file.baseContent
+    const content =
+      side === 'base' ? (file.baseContent ?? '') : (file.headContent ?? file.baseContent)
     if (!content) continue
-    const lines = content.split('\n')
+    const originalLines = content.split('\n')
+    const maskedLines = maskCommentsAndStrings(content, file.language).split('\n')
 
-    for (let i = 0; i < lines.length; i++) {
+    for (let i = 0; i < originalLines.length; i++) {
       const lineNum = i + 1
       if (file.path === declPath && lineNum === declLine) continue
-      const line = lines[i]
-      if (wordRegex.test(line)) {
-        usages.push({
-          path: file.path,
-          line: lineNum,
-          preview: line.trim(),
-        })
-        if (usages.length >= limit) return usages
+      if (wordRegex.test(maskedLines[i] ?? '')) {
+        total += 1
+        if (usages.length < limit) {
+          usages.push({
+            path: file.path,
+            line: lineNum,
+            preview: originalLines[i].trim(),
+          })
+        }
       }
     }
   }
 
-  return usages
+  return { usages, total }
 }
 
 /**
@@ -519,11 +945,185 @@ export function splitQualifiedName(identifier: string): QualifiedName | null {
   return { qualifier: m[1], separator: m[2] as '.' | '::', member: m[3] }
 }
 
-function isVisibleFrom(decl: SymbolDeclaration, currentPath: string): boolean {
+function isVisibleFrom(
+  decl: SymbolDeclaration,
+  currentPath: string,
+  side: HoverSide = 'head',
+): boolean {
+  if (side === 'head' && decl.isRemovedInPR) return false
   return !decl.fileLocal || decl.path === currentPath
 }
 
 const CONST_LIKE_KINDS: ReadonlySet<SymbolKind> = new Set<SymbolKind>(['const', 'enumMember'])
+
+function normalizePosixPath(path: string): string {
+  const parts = path.split('/')
+  const stack: string[] = []
+  for (const part of parts) {
+    if (!part || part === '.') continue
+    if (part === '..') {
+      stack.pop()
+    } else {
+      stack.push(part)
+    }
+  }
+  return stack.join('/')
+}
+
+function stripFileExt(path: string): string {
+  return path.replace(/\.[^./]+$/, '')
+}
+
+function matchesModuleBase(candidatePath: string, targetBase: string): boolean {
+  const normCandidate = normalizePosixPath(candidatePath)
+  const normTarget = normalizePosixPath(targetBase)
+  if (!normTarget) return false
+  if (normCandidate === normTarget) return true
+  const candNoExt = stripFileExt(normCandidate)
+  const targetNoExt = stripFileExt(normTarget)
+  if (candNoExt === targetNoExt) return true
+  if (
+    candNoExt === `${targetNoExt}/index` ||
+    candNoExt === `${targetNoExt}/__init__` ||
+    candNoExt === `${targetNoExt}/mod`
+  ) {
+    return true
+  }
+  return false
+}
+
+/**
+ * Matches a candidate declaration against an import specifier (relative, `@/`/`~/`,
+ * Python dotted module, Rust module path, C# namespace, or suffix alias).
+ */
+function matchCandidateByImportSpecifier(
+  candidates: SymbolDeclaration[],
+  importerPath: string,
+  specifier: string,
+  allFiles: PRFile[],
+): SymbolDeclaration | null {
+  if (candidates.length === 0 || !specifier) return null
+
+  const dir = importerPath.includes('/')
+    ? importerPath.slice(0, importerPath.lastIndexOf('/'))
+    : ''
+
+  // 1. Relative JS/TS/Vue specifier (`./foo`, `../bar`)
+  if (specifier.startsWith('./') || specifier.startsWith('../')) {
+    const targetBase = normalizePosixPath(dir ? `${dir}/${specifier}` : specifier)
+    return candidates.find((c) => matchesModuleBase(c.path, targetBase)) ?? null
+  }
+
+  // 2. `@/` or `~/` alias specifier
+  if (specifier.startsWith('@/') || specifier.startsWith('~/')) {
+    const rest = specifier.slice(2)
+    const bases: string[] = []
+    const srcIdx = importerPath.indexOf('/src/')
+    if (srcIdx > 0) {
+      bases.push(normalizePosixPath(`${importerPath.slice(0, srcIdx)}/src/${rest}`))
+    }
+    bases.push(normalizePosixPath(`src/${rest}`))
+    bases.push(normalizePosixPath(rest))
+    for (const base of bases) {
+      const hit = candidates.find((c) => matchesModuleBase(c.path, base))
+      if (hit) return hit
+    }
+    return null
+  }
+
+  // 3. Rust module path (`crate::a::b`, `super::a`, `self::a`)
+  if (specifier.includes('::')) {
+    const segs = specifier.split('::').filter(Boolean)
+    let targetBase = ''
+    if (segs[0] === 'crate') {
+      const rel = segs.slice(1).join('/')
+      const srcIdx = importerPath.indexOf('/src/')
+      const prefix = srcIdx >= 0 ? `${importerPath.slice(0, srcIdx)}/src` : 'src'
+      targetBase = normalizePosixPath(`${prefix}/${rel}`)
+    } else if (segs[0] === 'super' || segs[0] === 'self') {
+      let baseDir = dir
+      let idx = 0
+      while (idx < segs.length && (segs[idx] === 'super' || segs[idx] === 'self')) {
+        if (segs[idx] === 'super') {
+          baseDir = baseDir.includes('/') ? baseDir.slice(0, baseDir.lastIndexOf('/')) : ''
+        }
+        idx += 1
+      }
+      const rest = segs.slice(idx).join('/')
+      targetBase = normalizePosixPath(baseDir ? `${baseDir}/${rest}` : rest)
+    } else {
+      targetBase = segs.join('/')
+    }
+    const exact = candidates.find((c) => matchesModuleBase(c.path, targetBase))
+    if (exact) return exact
+    const suffix = `/${segs.join('/')}`
+    return (
+      candidates.find((c) => {
+        const noExt = `/${stripFileExt(normalizePosixPath(c.path))}`
+        return noExt.endsWith(suffix) || noExt.endsWith(`${suffix}/mod`)
+      }) ?? null
+    )
+  }
+
+  // 4. Python relative dotted specifier (`.foo`, `..bar.baz`)
+  if (specifier.startsWith('.')) {
+    const dotMatch = specifier.match(/^(\.+)(.*)$/)
+    if (dotMatch) {
+      const ups = dotMatch[1].length - 1
+      let baseDir = dir
+      for (let k = 0; k < ups; k++) {
+        baseDir = baseDir.includes('/') ? baseDir.slice(0, baseDir.lastIndexOf('/')) : ''
+      }
+      const rest = dotMatch[2].replace(/\./g, '/')
+      const targetBase = normalizePosixPath(baseDir ? `${baseDir}/${rest}` : rest)
+      const hit = candidates.find((c) => matchesModuleBase(c.path, targetBase))
+      if (hit) return hit
+    }
+  }
+
+  // 5. C# namespace / dotted type (`MyApp.Models` or `MyApp.Models.Order`)
+  if (specifier.includes('.') && !specifier.includes('/')) {
+    const nsCandidates = [specifier]
+    const lastDot = specifier.lastIndexOf('.')
+    if (lastDot > 0) nsCandidates.push(specifier.slice(0, lastDot))
+
+    for (const ns of nsCandidates) {
+      const escapedNs = ns.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      const nsRe = new RegExp(`^\\s*namespace\\s+${escapedNs}\\b`, 'm')
+      const nsHit = candidates.find((c) => {
+        const f = allFiles.find((file) => file.path === c.path)
+        const text = f?.headContent ?? f?.baseContent ?? ''
+        return nsRe.test(text)
+      })
+      if (nsHit) return nsHit
+    }
+
+    // Python absolute dotted module (`app.models.user`)
+    const dottedPath = specifier.replace(/\./g, '/')
+    const exactPy = candidates.find((c) => matchesModuleBase(c.path, dottedPath))
+    if (exactPy) return exactPy
+    const suffixPy = `/${dottedPath}`
+    const suffixHit = candidates.find((c) => {
+      const noExt = `/${stripFileExt(normalizePosixPath(c.path))}`
+      return noExt.endsWith(suffixPy) || noExt.endsWith(`${suffixPy}/__init__`)
+    })
+    if (suffixHit) return suffixHit
+  }
+
+  // 6. Custom path alias / trailing path segment fallback (e.g. `@ui/ActionCard.vue`)
+  const cleanedSpec = specifier.replace(/^@[^/]+\//, '')
+  const specNoExt = stripFileExt(normalizePosixPath(cleanedSpec))
+  if (specNoExt) {
+    const suffix = `/${specNoExt}`
+    const suffixHit = candidates.find((c) => {
+      const noExt = `/${stripFileExt(normalizePosixPath(c.path))}`
+      return noExt === suffix || noExt.endsWith(suffix) || noExt.endsWith(`${suffix}/index`)
+    })
+    if (suffixHit) return suffixHit
+  }
+
+  return null
+}
 
 /**
  * For `Qualifier.Member` with no qualified entry in the index, finds a bare constant
@@ -535,9 +1135,10 @@ function findQualifiedMemberCandidates(
   currentPath: string,
   allFiles: PRFile[],
   index: PRSymbolIndex,
+  side: HoverSide = 'head',
 ): SymbolDeclaration[] {
   const bare = (index.get(q.member) ?? []).filter(
-    (d) => CONST_LIKE_KINDS.has(d.kind) && isVisibleFrom(d, currentPath),
+    (d) => CONST_LIKE_KINDS.has(d.kind) && isVisibleFrom(d, currentPath, side),
   )
   if (bare.length <= 1) return bare
   const escaped = q.qualifier.replace(/[$]/g, '\\$')
@@ -546,7 +1147,11 @@ function findQualifiedMemberCandidates(
   )
   const declaring = bare.filter((d) => {
     const file = allFiles.find((f) => f.path === d.path)
-    return typeRe.test(file?.headContent ?? file?.baseContent ?? '')
+    const text =
+      side === 'base'
+        ? (file?.baseContent ?? file?.headContent ?? '')
+        : (file?.headContent ?? file?.baseContent ?? '')
+    return typeRe.test(text)
   })
   return declaring.length > 0 ? declaring : bare
 }
@@ -556,11 +1161,37 @@ function lookupVisibleCandidates(
   currentPath: string,
   allFiles: PRFile[],
   index: PRSymbolIndex,
+  side: HoverSide = 'head',
 ): SymbolDeclaration[] {
-  const direct = (index.get(identifier) ?? []).filter((d) => isVisibleFrom(d, currentPath))
+  const direct = (index.get(identifier) ?? []).filter((d) => isVisibleFrom(d, currentPath, side))
   if (direct.length > 0) return direct
   const q = splitQualifiedName(identifier)
-  return q ? findQualifiedMemberCandidates(q, currentPath, allFiles, index) : []
+  return q ? findQualifiedMemberCandidates(q, currentPath, allFiles, index, side) : []
+}
+
+function pickBestCandidate(
+  candidates: SymbolDeclaration[],
+  currentFile: PRFile,
+  allFiles: PRFile[],
+  importSpecifier: string | null,
+  preferImported: boolean,
+): SymbolDeclaration | null {
+  if (candidates.length === 0) return null
+
+  const sameFile = candidates.find((c) => c.path === currentFile.path)
+  if (sameFile && !preferImported) return sameFile
+
+  if (importSpecifier) {
+    const importedHit = matchCandidateByImportSpecifier(
+      candidates,
+      currentFile.path,
+      importSpecifier,
+      allFiles,
+    )
+    if (importedHit) return importedHit
+  }
+
+  return sameFile ?? candidates[0]
 }
 
 export function resolveHoverSymbol(
@@ -568,22 +1199,77 @@ export function resolveHoverSymbol(
   currentFile: PRFile,
   allFiles: PRFile[],
   index: PRSymbolIndex,
+  side: HoverSide = 'head',
 ): HoverSymbolInfo | null {
-  const candidates = lookupVisibleCandidates(identifier, currentFile.path, allFiles, index)
-  if (candidates.length === 0) return null
+  const sourceContent =
+    side === 'base'
+      ? (currentFile.baseContent ?? currentFile.headContent)
+      : (currentFile.headContent ?? currentFile.baseContent)
 
-  const sameFile = candidates.find((c) => c.path === currentFile.path)
-  const declaration = sameFile ?? candidates[0]
-  const usages = findUsagesInPR(
+  const qualified = splitQualifiedName(identifier)
+  const bindingTarget = qualified?.qualifier ?? identifier
+  const binding = findImportBindingForSymbol(sourceContent, bindingTarget)
+
+  let declaration: SymbolDeclaration | null = null
+
+  // 1. Check direct lookup first, preferring same-file declarations, then import-matched files.
+  const directCandidates = lookupVisibleCandidates(
+    identifier,
+    currentFile.path,
+    allFiles,
+    index,
+    side,
+  )
+  const directSameFile = directCandidates.find((c) => c.path === currentFile.path) ?? null
+
+  // 2. If the identifier (or its qualifier) is an aliased import (`import { Foo as Bar }`),
+  //    resolve the original exported name in PRSymbolIndex before falling back.
+  if (!directSameFile && binding && binding.importedName !== bindingTarget) {
+    const aliasedIdent = qualified
+      ? `${binding.importedName}${qualified.separator}${qualified.member}`
+      : binding.importedName
+    const aliasedCandidates = lookupVisibleCandidates(
+      aliasedIdent,
+      currentFile.path,
+      allFiles,
+      index,
+      side,
+    )
+    declaration = pickBestCandidate(
+      aliasedCandidates,
+      currentFile,
+      allFiles,
+      binding.specifier,
+      true,
+    )
+  }
+
+  if (!declaration) {
+    declaration = pickBestCandidate(
+      directCandidates,
+      currentFile,
+      allFiles,
+      binding?.specifier ?? null,
+      false,
+    )
+  }
+
+  if (!declaration) return null
+
+  const usageSide: HoverSide = declaration.isRemovedInPR ? 'base' : 'head'
+  const { usages, total } = findUsagesInPR(
     declaration.name,
     declaration.path,
     declaration.line,
     allFiles,
+    8,
+    usageSide,
   )
 
   return {
     declaration,
     usages,
+    totalUsages: total,
     isSameFile: declaration.path === currentFile.path,
   }
 }
@@ -597,27 +1283,42 @@ export interface HoverableSymbolsOptions {
   currentPath: string
   /** Names resolvable via the local repo (imported names, C# repo types). */
   repoNames?: ReadonlySet<string> | null
+  /** Source text of the current file (used to recognize aliased PR imports). */
+  currentContent?: string | null
+  /** Diff side being tokenized: `'base'` includes symbols removed in the PR. */
+  side?: HoverSide
 }
 
 /**
  * Decides which identifiers in the current file get hover affordances. Bare names follow the
- * PR index (minus other files' file-local declarations) plus repo-resolvable names. Qualified
- * names (`Status.Active`, `Limits::MAX`) are hoverable when indexed, when the member is a
- * visible PR constant, or when the PascalCase qualifier itself is repo-resolvable.
+ * PR index (minus other files' file-local declarations), aliased PR imports, and repo-resolvable
+ * names. Qualified names (`Status.Active`, `Limits::MAX`) are hoverable when indexed, when the
+ * member is a visible PR constant, or when the PascalCase qualifier itself is repo-resolvable.
  */
 export function createHoverableSymbols(opts: HoverableSymbolsOptions): HoverableSymbols {
   const { index, currentPath } = opts
   const repoNames = opts.repoNames ?? null
+  const side: HoverSide = opts.side ?? 'head'
+  const aliases = extractImportAliases(opts.currentContent)
+
   const visible = (name: string) =>
-    (index.get(name) ?? []).some((d) => isVisibleFrom(d, currentPath))
+    (index.get(name) ?? []).some((d) => isVisibleFrom(d, currentPath, side))
 
   return {
     has(name: string): boolean {
       const q = splitQualifiedName(name)
-      if (!q) return visible(name) || Boolean(repoNames?.has(name))
+      if (!q) {
+        if (visible(name) || Boolean(repoNames?.has(name))) return true
+        const unaliased = aliases.get(name)
+        return unaliased ? visible(unaliased) : false
+      }
       if (visible(name)) return true
+      const unaliasedQualifier = aliases.get(q.qualifier)
+      if (unaliasedQualifier && visible(`${unaliasedQualifier}${q.separator}${q.member}`)) {
+        return true
+      }
       const memberIsConst = (index.get(q.member) ?? []).some(
-        (d) => CONST_LIKE_KINDS.has(d.kind) && isVisibleFrom(d, currentPath),
+        (d) => CONST_LIKE_KINDS.has(d.kind) && isVisibleFrom(d, currentPath, side),
       )
       if (memberIsConst) return true
       return /^[A-Z]/.test(q.qualifier) && Boolean(repoNames?.has(q.qualifier))
@@ -680,6 +1381,67 @@ function parseEsImportClause(
   return bindings
 }
 
+function parsePythonImportItems(itemsText: string): Array<{ local: string; imported: string }> {
+  const bindings: Array<{ local: string; imported: string }> = []
+  const cleaned = itemsText.replace(/[()]/g, '')
+  for (const rawItem of cleaned.split(',')) {
+    const item = rawItem.trim()
+    if (!item) continue
+    const aliasMatch = item.match(/^([A-Za-z_]\w*)\s+as\s+([A-Za-z_]\w*)$/)
+    if (aliasMatch) {
+      bindings.push({ local: aliasMatch[2], imported: aliasMatch[1] })
+    } else if (/^[A-Za-z_]\w*$/.test(item)) {
+      bindings.push({ local: item, imported: item })
+    }
+  }
+  return bindings
+}
+
+/**
+ * Extracts local alias -> original imported symbol name mappings from import statements
+ * in `content` (only entries where `local !== imported`).
+ */
+export function extractImportAliases(content: string | null | undefined): Map<string, string> {
+  const aliases = new Map<string, string>()
+  if (!content) return aliases
+
+  const joined = content.replace(/\r\n/g, '\n')
+  const esImportRegex =
+    /^[ \t]*import\s+(?:type\s+)?([\s\S]*?)\s+from\s+['"]([^'"]+)['"]/gm
+  let match: RegExpExecArray | null
+  while ((match = esImportRegex.exec(joined)) !== null) {
+    for (const b of parseEsImportClause(match[1])) {
+      if (b.local !== b.imported) aliases.set(b.local, b.imported)
+    }
+  }
+
+  for (const line of joined.split('\n')) {
+    const pyMatch = line.match(/^\s*from\s+[A-Za-z0-9_.]+\s+import\s+(.+)$/)
+    if (pyMatch) {
+      for (const b of parsePythonImportItems(pyMatch[1])) {
+        if (b.local !== b.imported) aliases.set(b.local, b.imported)
+      }
+    }
+
+    const rustAliasMatch = line.match(
+      /^\s*(?:pub\s+)?use\s+[A-Za-z0-9_:]+::([A-Za-z_]\w*)\s+as\s+([A-Za-z_]\w*)\s*;/,
+    )
+    if (rustAliasMatch && rustAliasMatch[2] !== rustAliasMatch[1]) {
+      aliases.set(rustAliasMatch[2], rustAliasMatch[1])
+    }
+
+    const csAliasMatch = line.match(
+      /^\s*(?:global\s+)?using\s+([A-Za-z_]\w*)\s*=\s*([A-Za-z_][\w.]*)\s*;/,
+    )
+    if (csAliasMatch) {
+      const original = csAliasMatch[2].split('.').pop() ?? csAliasMatch[2]
+      if (csAliasMatch[1] !== original) aliases.set(csAliasMatch[1], original)
+    }
+  }
+
+  return aliases
+}
+
 /**
  * Extracts all local symbol names brought into scope by import statements in `content`.
  */
@@ -700,9 +1462,8 @@ export function extractImportedSymbolNames(content: string | null | undefined): 
   for (const line of joined.split('\n')) {
     const pyMatch = line.match(/^\s*from\s+[A-Za-z0-9_.]+\s+import\s+(.+)$/)
     if (pyMatch) {
-      for (const part of pyMatch[1].split(',')) {
-        const cleaned = part.trim().split(/\s+as\s+/).pop()?.trim()
-        if (cleaned && /^[A-Za-z_]\w*$/.test(cleaned)) names.add(cleaned)
+      for (const b of parsePythonImportItems(pyMatch[1])) {
+        names.add(b.local)
       }
     }
 
@@ -739,7 +1500,7 @@ export function findImportBindingForSymbol(
     if (hit) {
       return { specifier: match[2], importedName: hit.imported }
     }
-    if (wordRegex.test(match[1])) {
+    if (bindings.length === 0 && wordRegex.test(match[1])) {
       return { specifier: match[2], importedName: symbolName }
     }
   }
@@ -748,8 +1509,19 @@ export function findImportBindingForSymbol(
   const csharpUsings: string[] = []
   for (const line of lines) {
     const pyMatch = line.match(/^\s*from\s+([A-Za-z0-9_.]+)\s+import\s+(.+)$/)
-    if (pyMatch && wordRegex.test(pyMatch[2])) {
-      return { specifier: pyMatch[1], importedName: symbolName }
+    if (pyMatch) {
+      const pyBindings = parsePythonImportItems(pyMatch[2])
+      const pyHit = pyBindings.find((b) => b.local === symbolName)
+      if (pyHit) {
+        return { specifier: pyMatch[1], importedName: pyHit.imported }
+      }
+    }
+
+    const rustAliasMatch = line.match(
+      /^\s*(?:pub\s+)?use\s+([A-Za-z0-9_:]+)::([A-Za-z_]\w*)\s+as\s+([A-Za-z_]\w*)\s*;/,
+    )
+    if (rustAliasMatch && rustAliasMatch[3] === symbolName) {
+      return { specifier: rustAliasMatch[1], importedName: rustAliasMatch[2] }
     }
 
     const rustMatch = line.match(/^\s*(?:pub\s+)?use\s+([A-Za-z0-9_:]+)\s*;/)
@@ -766,7 +1538,11 @@ export function findImportBindingForSymbol(
       /^\s*(?:global\s+)?using\s+([A-Za-z_]\w*)\s*=\s*([A-Za-z_][\w.]*)\s*;/,
     )
     if (csAliasMatch && (csAliasMatch[1] === symbolName || wordRegex.test(csAliasMatch[2]))) {
-      return { specifier: csAliasMatch[2], importedName: symbolName }
+      const original =
+        csAliasMatch[1] === symbolName
+          ? (csAliasMatch[2].split('.').pop() ?? symbolName)
+          : symbolName
+      return { specifier: csAliasMatch[2], importedName: original }
     }
 
     const csStaticMatch = line.match(/^\s*(?:global\s+)?using\s+static\s+([A-Za-z_][\w.]*)\s*;/)
@@ -820,13 +1596,17 @@ export async function resolveHoverSymbolWithRepoFallback(
   repoPath: string | null,
   csharpIndex: CSharpTypeIndex | null = null,
   cacheVersion = '',
+  side: HoverSide = 'head',
 ): Promise<HoverSymbolInfo | null> {
-  const fastResult = resolveHoverSymbol(identifier, currentFile, allFiles, index)
+  const fastResult = resolveHoverSymbol(identifier, currentFile, allFiles, index, side)
   if (fastResult) return fastResult
 
   if (!repoPath || !isTauriRuntime()) return null
 
-  const sourceContent = currentFile.headContent ?? currentFile.baseContent
+  const sourceContent =
+    side === 'base'
+      ? (currentFile.baseContent ?? currentFile.headContent)
+      : (currentFile.headContent ?? currentFile.baseContent)
   const qualified = splitQualifiedName(identifier)
   // For `Type.Member`, resolve the type the usual way and look the member up inside it.
   const lookupName = qualified?.qualifier ?? identifier
@@ -885,6 +1665,7 @@ export async function resolveHoverSymbolWithRepoFallback(
           repoPath,
           csharpIndex,
           cacheVersion,
+          side,
         )
       : null
   }
@@ -904,7 +1685,7 @@ export async function resolveHoverSymbolWithRepoFallback(
     source: 'repo',
   })
 
-  const usages = findUsagesInPR(
+  const { usages, total } = findUsagesInPR(
     declaration.name,
     declaration.path,
     declaration.line,
@@ -914,6 +1695,7 @@ export async function resolveHoverSymbolWithRepoFallback(
   return {
     declaration,
     usages,
+    totalUsages: total,
     isSameFile: declaration.path === currentFile.path,
   }
 }

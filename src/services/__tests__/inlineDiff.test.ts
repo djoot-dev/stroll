@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { MOCK_PR } from '@/data/mockPR'
 import { buildDiffSegments } from '@/services/diffParser'
+import { highlightLinesWithCodeMirror } from '@/services/highlighter'
 import {
   applyInlineDiffsToHunk,
   buildLineTokenParts,
@@ -254,5 +255,41 @@ describe('buildLineTokenParts', () => {
         changeEnd: true,
       },
     ])
+  })
+
+  it('suppresses hover identifiers inside comments, strings, and regexes while keeping template interpolations hoverable', () => {
+    const symbols = new Set(['Config', 'Result'])
+
+    const tsLines = [
+      '// Config should not hover in line comments',
+      '/* Result should not hover in block comments */',
+      'const label = "Config in string"',
+      'const tpl = `Config text ${Config} more Result`',
+      'const rx = /Config/g',
+      'const real: Result = Config',
+    ]
+    const highlighted = highlightLinesWithCodeMirror(tsLines, 'typescript')
+    const identsPerLine = highlighted.map((spans) =>
+      buildLineTokenParts(spans, symbols)
+        .filter((p) => p.ident !== null)
+        .map((p) => p.ident),
+    )
+
+    expect(identsPerLine[0]).toEqual([])
+    expect(identsPerLine[1]).toEqual([])
+    expect(identsPerLine[2]).toEqual([])
+    expect(identsPerLine[3]).toEqual(['Config'])
+    expect(identsPerLine[4]).toEqual([])
+    expect(identsPerLine[5]).toEqual(['Result', 'Config'])
+
+    // Synthetic comment/string classes are also suppressed
+    const synthetic = buildLineTokenParts(
+      [
+        { text: '// Config', className: 'tok-comment' },
+        { text: ' "Result"', className: 'tok-string' },
+      ],
+      symbols,
+    )
+    expect(synthetic.every((p) => p.ident === null)).toBe(true)
   })
 })

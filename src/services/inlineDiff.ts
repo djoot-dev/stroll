@@ -1,4 +1,4 @@
-import type { HighlightSpan } from './highlighter'
+import { isNonHoverableHighlightClass, type HighlightSpan } from './highlighter'
 
 export interface InlineChangeRange {
   /** 0-based inclusive character offset in line content */
@@ -559,6 +559,7 @@ export function buildLineTokenParts(
   let rangeIdx = 0
 
   for (const sp of spans) {
+    const suppressHover = isNonHoverableHighlightClass(sp.className)
     const pieces = sp.text.split(IDENT_SPLIT_RE)
     for (const piece of pieces) {
       if (!piece) continue
@@ -566,9 +567,10 @@ export function buildLineTokenParts(
       const pieceEnd = charOffset + piece.length
       charOffset = pieceEnd
 
-      const ident = IDENT_TEST_RE.test(piece)
-        ? resolveHoverIdent(lineText, pieceStart, pieceEnd, piece, symbolIndex)
-        : null
+      const ident =
+        !suppressHover && IDENT_TEST_RE.test(piece)
+          ? resolveHoverIdent(lineText, pieceStart, pieceEnd, piece, symbolIndex)
+          : null
 
       if (!ranges) {
         parts.push({

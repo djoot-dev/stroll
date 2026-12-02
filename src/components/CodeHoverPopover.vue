@@ -26,6 +26,7 @@ const props = defineProps<{
   info: HoverSymbolInfo | null
   blame?: GitBlameInfo | null
   replacedLines: string[]
+  defaultShowBefore?: boolean
   x: number
   y: number
 }>()
@@ -41,7 +42,7 @@ const emit = defineEmits<{
   (e: 'usageHover', usage: SymbolUsage | null): void
 }>()
 
-const showBefore = ref(false)
+const showBefore = ref(Boolean(props.defaultShowBefore))
 const showReplaced = ref(false)
 
 const symbolIdentity = computed(() =>
@@ -51,8 +52,8 @@ const symbolIdentity = computed(() =>
 )
 
 // Reset toggle state when hovering a different target (without resetting on in-place snippet expansion).
-watch([symbolIdentity, () => props.x, () => props.y], () => {
-  showBefore.value = false
+watch([symbolIdentity, () => props.defaultShowBefore, () => props.x, () => props.y], () => {
+  showBefore.value = Boolean(props.defaultShowBefore)
   showReplaced.value = false
 })
 
@@ -63,16 +64,27 @@ watch(
   },
 )
 
+const showingBaseSnippet = computed(
+  () =>
+    Boolean(props.info?.declaration.baseSnippet) &&
+    (showBefore.value || Boolean(props.info?.declaration.isRemovedInPR)),
+)
 const activeSnippet = computed(() => {
   if (!props.info) return ''
-  if (showBefore.value && props.info.declaration.baseSnippet) {
+  if (showingBaseSnippet.value && props.info.declaration.baseSnippet) {
     return props.info.declaration.baseSnippet
   }
   return props.info.declaration.headSnippet
 })
 
-const showingBaseSnippet = computed(
-  () => showBefore.value && Boolean(props.info?.declaration.baseSnippet),
+const displayLine = computed(() => {
+  const decl = props.info?.declaration
+  if (!decl) return 0
+  return showingBaseSnippet.value && decl.baseLine ? decl.baseLine : decl.line
+})
+
+const totalUsageCount = computed(
+  () => props.info?.totalUsages ?? props.info?.usages.length ?? 0,
 )
 
 const snippetLineCount = computed(() =>
@@ -137,7 +149,11 @@ const VALUE_NOTES: Record<string, { label: string; title: string }> = {
   },
 }
 
-const constValue = computed(() => props.info?.declaration.value ?? null)
+const constValue = computed(() => {
+  const decl = props.info?.declaration
+  if (!decl) return null
+  return decl.value ?? (decl.isRemovedInPR ? decl.baseValue ?? null : null)
+})
 
 const changedFromValue = computed(() => {
   const decl = props.info?.declaration
@@ -236,6 +252,7 @@ const hasBeforeAfter = computed(
   () =>
     Boolean(props.info) &&
     props.info!.declaration.isModifiedInPR &&
+    !props.info!.declaration.isRemovedInPR &&
     Boolean(props.info!.declaration.baseSnippet) &&
     props.info!.declaration.baseSnippet !== props.info!.declaration.headSnippet,
 )
@@ -265,7 +282,13 @@ const hasBeforeAfter = computed(
             {{ info.declaration.name }}
           </span>
           <span
-            v-if="info.declaration.isModifiedInPR"
+            v-if="info.declaration.isRemovedInPR"
+            class="shrink-0 rounded-md border border-crimson-border bg-crimson-soft px-1.5 py-0.5 text-[10px] font-medium text-crimson-text"
+          >
+            Removed in PR
+          </span>
+          <span
+            v-else-if="info.declaration.isModifiedInPR"
             class="shrink-0 rounded-md border border-ochre-border bg-ochre-soft px-1.5 py-0.5 text-[10px] font-medium text-ochre-text"
           >
             Modified in PR
@@ -333,6 +356,13 @@ const hasBeforeAfter = computed(
               <span v-for="(sp, sIdx) in highlightedValue" :key="sIdx" :class="sp.className">{{ sp.text }}</span>
             </span>
           </template>
+          <span
+            v-else-if="info.declaration.isRemovedInPR"
+            class="rounded bg-crimson-soft px-1 text-crimson-text line-through decoration-crimson-text/60 break-words"
+            title="Removed in this PR"
+          >
+            <span v-for="(sp, sIdx) in highlightedValue" :key="sIdx">{{ sp.text }}</span>
+          </span>
           <span v-else class="font-semibold break-words">
             <span v-for="(sp, sIdx) in highlightedValue" :key="sIdx" :class="sp.className">{{ sp.text }}</span>
           </span>
@@ -351,7 +381,7 @@ const hasBeforeAfter = computed(
         v-if="info"
         class="border-b border-border-muted bg-canvas px-3 py-1 font-mono text-[10px] text-ink-muted"
       >
-        {{ info.declaration.path }}:{{ info.declaration.line }}
+        {{ info.declaration.path }}:{{ displayLine }}
       </div>
 
       <!-- Leading Doc Comment -->
@@ -413,9 +443,17 @@ const hasBeforeAfter = computed(
         v-if="info && info.usages.length > 0"
         class="border-t border-border-muted bg-canvas-subtle px-3 py-2"
       >
-        <div class="mb-1 flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
-          <Layers class="h-3 w-3 text-plum-text" />
-          <span>Used in {{ info.usages.length }} PR location{{ info.usages.length === 1 ? '' : 's' }}</span>
+        <div class="mb-1 flex items-center justify-between gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
+          <div class="flex items-center gap-1.5">
+            <Layers class="h-3 w-3 text-plum-text" />
+            <span>Used in {{ totalUsageCount }} PR location{{ totalUsageCount === 1 ? '' : 's' }}</span>
+          </div>
+          <span
+            v-if="totalUsageCount > info.usages.length"
+            class="font-normal normal-case tracking-normal text-ink-faint"
+          >
+            showing first {{ info.usages.length }}
+          </span>
         </div>
         <div class="max-h-24 space-y-1 overflow-y-auto">
           <button
