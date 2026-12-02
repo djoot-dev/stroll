@@ -6,7 +6,7 @@ import {
   type ConstValueNote,
 } from './constValues'
 import type { DiffLine } from './diffParser'
-import { isTauriRuntime, resolveRepoSymbol } from './native'
+import { isTauriRuntime, resolveRepoSymbol, type ResolvedRepoSymbol } from './native'
 import {
   extractCSharpScopeContext,
   isCSharpPath,
@@ -138,10 +138,11 @@ const EXTENT_SCAN_LIMIT = 2000
 
 interface SlicedDeclaration {
   snippet: string
+  fullText: string
   totalLines: number
 }
 
-/** First `maxLines` of `lines[startIdx..=endIdx]`, plus the extent's length minus trailing blanks. */
+/** First `maxLines` of `lines[startIdx..=endIdx]`, plus the full text and extent length minus trailing blanks. */
 function sliceDeclaration(
   lines: string[],
   startIdx: number,
@@ -150,11 +151,18 @@ function sliceDeclaration(
 ): SlicedDeclaration {
   let end = Math.min(endIdx, lines.length - 1)
   while (end > startIdx && lines[end].trim() === '') end--
-  const snippet = lines
-    .slice(startIdx, Math.min(end, startIdx + maxLines - 1) + 1)
+  const fullText = lines
+    .slice(startIdx, end + 1)
     .join('\n')
     .trimEnd()
-  return { snippet, totalLines: Math.max(1, end - startIdx + 1) }
+  const snippet =
+    end - startIdx + 1 <= maxLines
+      ? fullText
+      : lines
+          .slice(startIdx, startIdx + maxLines)
+          .join('\n')
+          .trimEnd()
+  return { snippet, fullText, totalLines: Math.max(1, end - startIdx + 1) }
 }
 
 /** Last line of a declaration: its matching closing brace, or the line before the first blank one. */
@@ -249,13 +257,15 @@ function extractDeclarationsFromContent(
     if (decl.kind === 'const') constStartLines.add(decl.startIdx)
     if (map.has(decl.name)) continue
     let snippet: string
+    let fullText: string
     let totalLines: number
     if (decl.containerIdx !== null) {
       // Enum header + member excerpt: not a contiguous range, so nothing to expand.
       snippet = buildEnumMemberSnippet(lines, decl.containerIdx, decl.startIdx, decl.endIdx)
+      fullText = snippet
       totalLines = snippet.split('\n').length
     } else {
-      ;({ snippet, totalLines } = sliceDeclaration(
+      ;({ snippet, fullText, totalLines } = sliceDeclaration(
         lines,
         decl.startIdx,
         decl.endIdx,
@@ -269,7 +279,7 @@ function extractDeclarationsFromContent(
       snippet,
       totalLines,
       signature:
-        decl.kind === 'enumMember' ? `${decl.value ?? ''}|${decl.valueNote ?? ''}` : snippet,
+        decl.kind === 'enumMember' ? `${decl.value ?? ''}|${decl.valueNote ?? ''}` : fullText,
       value: decl.value,
       valueNote: decl.valueNote,
       fileLocal: decl.fileLocal,
@@ -290,14 +300,14 @@ function extractDeclarationsFromContent(
     }
     if (map.has(name)) return
 
-    const { snippet, totalLines } = extractDeclarationSnippet(lines, idx)
+    const { snippet, fullText, totalLines } = extractDeclarationSnippet(lines, idx)
     map.set(name, {
       line: idx + 1,
       kind: normalizeKind(rawKind),
       docComment: extractLeadingDocComment(lines, idx),
       snippet,
       totalLines,
-      signature: snippet,
+      signature: fullText,
       value: null,
       valueNote: null,
       fileLocal: false,
@@ -315,7 +325,7 @@ function extractDeclarationsFromContent(
       const scriptIdx = lines.findIndex((l) => /^\s*<script\b/i.test(l))
       const startIdx = scriptIdx >= 0 ? scriptIdx : 0
       const closeIdx = lines.findIndex((l, i) => i > startIdx && /^\s*<\/script>/i.test(l))
-      const { snippet, totalLines } = sliceDeclaration(
+      const { snippet, fullText, totalLines } = sliceDeclaration(
         lines,
         startIdx,
         closeIdx >= 0 ? closeIdx : lines.length - 1,
@@ -327,7 +337,7 @@ function extractDeclarationsFromContent(
         docComment: extractLeadingDocComment(lines, startIdx),
         snippet,
         totalLines,
-        signature: snippet,
+        signature: fullText,
         value: null,
         valueNote: null,
         fileLocal: false,
@@ -790,9 +800,17 @@ export function findImportSpecifierForSymbol(
   return findImportBindingForSymbol(content, symbolName)?.specifier ?? null
 }
 
+const MAX_REPO_SYMBOL_CACHE = 500
+const repoSymbolCache = new Map<string, ResolvedRepoSymbol | null>()
+
+export function clearRepoSymbolCache(): void {
+  repoSymbolCache.clear()
+}
+
 /**
  * Resolves hover context: first checks the in-memory `PRSymbolIndex`, and if not found
- * and a local `repoPath` is configured in Tauri, falls back to native `tree-sitter` resolution.
+ * and a local `repoPath` is configured in Tauri, falls back to native `tree-sitter` resolution
+ * (memoized per request + `cacheVersion` so repeated hovers don't re-read/re-parse from disk).
  */
 export async function resolveHoverSymbolWithRepoFallback(
   identifier: string,
@@ -801,6 +819,7 @@ export async function resolveHoverSymbolWithRepoFallback(
   index: PRSymbolIndex,
   repoPath: string | null,
   csharpIndex: CSharpTypeIndex | null = null,
+  cacheVersion = '',
 ): Promise<HoverSymbolInfo | null> {
   const fastResult = resolveHoverSymbol(identifier, currentFile, allFiles, index)
   if (fastResult) return fastResult
@@ -825,14 +844,35 @@ export async function resolveHoverSymbolWithRepoFallback(
   const binding = csharpEntry ? null : findImportBindingForSymbol(sourceContent, lookupName)
   const containerName = csharpEntry?.name ?? binding?.importedName ?? lookupName
 
-  const resolved = await resolveRepoSymbol({
+  const request = {
     repoPath,
     importerPath: currentFile.path,
     symbolName: qualified ? qualified.member : containerName,
     container: qualified ? containerName : null,
     importSpecifier: csharpEntry?.namespace ?? binding?.specifier ?? null,
     targetPath: csharpEntry?.path ?? null,
-  })
+  }
+  const cacheKey = JSON.stringify([
+    cacheVersion,
+    request.repoPath,
+    request.importerPath,
+    request.symbolName,
+    request.container ?? '',
+    request.importSpecifier ?? '',
+    request.targetPath ?? '',
+  ])
+
+  let resolved: ResolvedRepoSymbol | null
+  if (repoSymbolCache.has(cacheKey)) {
+    resolved = repoSymbolCache.get(cacheKey) ?? null
+  } else {
+    resolved = await resolveRepoSymbol(request)
+    if (repoSymbolCache.size >= MAX_REPO_SYMBOL_CACHE) {
+      const oldestKey = repoSymbolCache.keys().next().value
+      if (oldestKey !== undefined) repoSymbolCache.delete(oldestKey)
+    }
+    repoSymbolCache.set(cacheKey, resolved)
+  }
 
   if (!resolved) {
     // `Namespace.Type` etc.: not a member we can find, so behave like hovering the bare name.
@@ -844,6 +884,7 @@ export async function resolveHoverSymbolWithRepoFallback(
           index,
           repoPath,
           csharpIndex,
+          cacheVersion,
         )
       : null
   }

@@ -11,7 +11,7 @@ import {
   Layers,
   X,
 } from '@lucide/vue'
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   DEFAULT_SNIPPET_LINES,
   hiddenSnippetLines,
@@ -43,6 +43,25 @@ const emit = defineEmits<{
 
 const showBefore = ref(false)
 const showReplaced = ref(false)
+
+const symbolIdentity = computed(() =>
+  props.info
+    ? `${props.info.declaration.source ?? 'pr'}:${props.info.declaration.path}:${props.info.declaration.line}:${props.info.declaration.name}`
+    : null,
+)
+
+// Reset toggle state when hovering a different target (without resetting on in-place snippet expansion).
+watch([symbolIdentity, () => props.x, () => props.y], () => {
+  showBefore.value = false
+  showReplaced.value = false
+})
+
+watch(
+  () => props.replacedLines,
+  () => {
+    showReplaced.value = false
+  },
+)
 
 const activeSnippet = computed(() => {
   if (!props.info) return ''
@@ -276,9 +295,9 @@ const hasBeforeAfter = computed(
           </button>
 
           <button
-            v-if="!info.isSameFile && info.declaration.source !== 'repo'"
+            v-if="info.declaration.source !== 'repo'"
             class="inline-flex items-center gap-0.5 rounded-md border border-terra-border bg-terra-soft px-1.5 py-0.5 text-[10px] font-medium text-terra-text transition-colors hover:bg-terra hover:text-white"
-            title="Jump to definition step"
+            :title="info.isSameFile ? 'Jump to definition in this file' : 'Jump to definition step'"
             @click="emit('jumpToFile', info.declaration.path, info.declaration.line)"
           >
             <span>Jump</span>
