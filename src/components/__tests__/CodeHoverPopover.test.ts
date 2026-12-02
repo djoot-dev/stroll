@@ -447,4 +447,31 @@ describe('CodeHoverPopover', () => {
     expect(findAll(body, (n) => n.props['data-testid'] === 'hover-doc-comment')).toHaveLength(0)
     app.unmount()
   })
+
+  it('syntax-highlights Vue script declaration snippets without <script> tags', async () => {
+    const { body, root, createApp } = createMockHost()
+
+    const app = createApp(ClientCodeHoverPopover, {
+      info: makeInfo({
+        name: 'saveLimit',
+        path: 'src/components/WebhookEndpointCard.vue',
+        language: 'vue',
+        headSnippet: "function saveLimit() {\n  emit('update:rateLimit', Math.max(1, rateLimit.value))\n}",
+      }),
+      blame: null,
+      replacedLines: [],
+      x: 100,
+      y: 100,
+    })
+    app.provide(ssrContextKey, { modules: new Set() })
+    app.mount(root)
+    await nextTick()
+
+    const keywordSpan = findAll(
+      body,
+      (n) => n.type === 'span' && textOf(n) === 'function' && Boolean(n.props.class),
+    )
+    expect(keywordSpan.length).toBeGreaterThan(0)
+    app.unmount()
+  })
 })

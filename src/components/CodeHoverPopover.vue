@@ -24,7 +24,7 @@ import {
   type SymbolUsage,
 } from '@/services/codeContext'
 import { parseDocComment } from '@/services/docComment'
-import { highlightLinesWithCodeMirror } from '@/services/highlighter'
+import { highlightLinesWithCodeMirror, resolveSnippetLanguage } from '@/services/highlighter'
 import { buildLineTokenParts } from '@/services/inlineDiff'
 import type { GitBlameInfo } from '@/services/native'
 import { computePopoverPosition } from '@/services/popoverPosition'
@@ -147,7 +147,7 @@ const highlightedSnippet = computed(() => {
   if (!props.info) return []
   return highlightLinesWithCodeMirror(
     activeSnippet.value.split('\n'),
-    props.info.declaration.language,
+    resolveSnippetLanguage(props.info.declaration.language, activeSnippet.value),
   )
 })
 
@@ -224,7 +224,8 @@ const valueNote = computed(() => {
 })
 
 function highlightValue(value: string) {
-  return highlightLinesWithCodeMirror([value], props.info?.declaration.language ?? '')[0] ?? []
+  const language = resolveSnippetLanguage(props.info?.declaration.language ?? '', value)
+  return highlightLinesWithCodeMirror([value], language)[0] ?? []
 }
 
 const highlightedValue = computed(() => (constValue.value ? highlightValue(constValue.value) : []))

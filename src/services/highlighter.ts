@@ -187,6 +187,20 @@ export interface HighlightSpan {
   className: string
 }
 
+const HTML_TAG_START_RE = /^<(?:!--|[a-zA-Z][\w-]*(?:[\s/>]|$))/
+
+/**
+ * Resolves the effective CodeMirror language for an extracted declaration or
+ * expression snippet. Vue SFC script declarations are extracted without their
+ * enclosing `<script>` tags, so non-markup Vue snippets highlight as TypeScript.
+ */
+export function resolveSnippetLanguage(language: string, text: string): string {
+  if (language === 'vue' && !HTML_TAG_START_RE.test(text.trimStart())) {
+    return 'typescript'
+  }
+  return language
+}
+
 /**
  * Tokenizes lines with CodeMirror 6's Lezer parser and `strollHighlightStyle`
  * into theme-reactive styled spans.
