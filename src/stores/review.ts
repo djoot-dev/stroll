@@ -41,6 +41,7 @@ import {
   toggleReaction as apiToggleReaction,
   updateIssueComment as apiUpdateIssueComment,
   updatePullRequestBody,
+  updatePullRequestTitle,
   updateReviewComment as apiUpdateReviewComment,
 } from '@/services/github'
 import type { PRHeadPulse, ReviewerCandidate } from '@/services/github'
@@ -2005,6 +2006,53 @@ export const useReviewStore = defineStore('review', () => {
     syncCachedPR(pr.value)
   }
 
+  function applyPRTitleUpdate(saved: string): void {
+    if (!pr.value) return
+    pr.value = { ...pr.value, title: saved }
+    syncActiveTabMetadata()
+    if (!pr.value.isMock) {
+      syncCachedPR(pr.value)
+      persistOpenTabs()
+      const key = prKey.value
+      let recentChanged = false
+      const nextRecent = recentPRs.value.map((item) => {
+        if (prRefKey(item.summary) === key && item.summary.title !== saved) {
+          recentChanged = true
+          return { ...item, summary: { ...item.summary, title: saved } }
+        }
+        return item
+      })
+      if (recentChanged) {
+        recentPRs.value = nextRecent
+        void saveRecentPRs(recentPRs.value)
+      }
+    }
+    if (prStack.value && prStack.value.current.number === pr.value.number) {
+      prStack.value = {
+        ...prStack.value,
+        current: { ...prStack.value.current, title: saved },
+        flatChain: prStack.value.flatChain.map((node) =>
+          node.isCurrent ? { ...node, title: saved } : node,
+        ),
+      }
+    }
+  }
+
+  async function editPRTitle(title: string): Promise<void> {
+    if (!pr.value) return
+    const next = title.trim()
+    if (!next) throw new Error('PR title cannot be empty.')
+    if (next === pr.value.title) return
+    if (pr.value.isMock) {
+      applyPRTitleUpdate(next)
+      return
+    }
+    const auth = useAuthStore()
+    if (!auth.pat) throw new Error('GitHub PAT is required to edit the PR title.')
+    const saved = await updatePullRequestTitle(auth.pat, pr.value.id, next)
+    applyPRTitleUpdate(saved)
+  }
+
   async function setPRDraft(isDraft: boolean): Promise<void> {
     if (!pr.value) return
     if (pr.value.isMock) {
@@ -2320,6 +2368,7 @@ export const useReviewStore = defineStore('review', () => {
     reopenPR,
     setPRDraft,
     editPRDescription,
+    editPRTitle,
     addReviewer,
     searchReviewerCandidates,
     removeReviewer,

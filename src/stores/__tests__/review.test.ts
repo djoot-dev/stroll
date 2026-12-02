@@ -40,6 +40,9 @@ const fetchCompareDiffFilesMock = vi.fn<
 const updatePullRequestBodyMock = vi.fn<
   (pat: string, pullRequestId: string, body: string) => Promise<string>
 >(async (_pat, _id, body) => body)
+const updatePullRequestTitleMock = vi.fn<
+  (pat: string, pullRequestId: string, title: string) => Promise<string>
+>(async (_pat, _id, title) => title)
 const requestPullRequestReviewersMock = vi.fn(
   async (_pat: string, _owner: string, _repo: string, _number: number, reviewers: string[]) =>
     reviewers.map((login) => ({ type: 'user' as const, login, avatarUrl: '' })),
@@ -122,6 +125,8 @@ vi.mock('@/services/github', async (importOriginal) => {
     ) => fetchCompareDiffFilesMock(pat, owner, repo, baseOid, headOid),
     updatePullRequestBody: (pat: string, pullRequestId: string, body: string) =>
       updatePullRequestBodyMock(pat, pullRequestId, body),
+    updatePullRequestTitle: (pat: string, pullRequestId: string, title: string) =>
+      updatePullRequestTitleMock(pat, pullRequestId, title),
     requestPullRequestReviewers: (
       pat: string,
       owner: string,
@@ -974,6 +979,96 @@ describe('useReviewStore editPRDescription', () => {
 
     await expect(store.editPRDescription('Nope')).rejects.toThrow('Resource not accessible')
     expect(store.pr?.body).toBe('Original')
+  })
+})
+
+describe('useReviewStore editPRTitle', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.stubGlobal('localStorage', createMemoryStorage())
+    fetchPullRequestMock.mockReset()
+    updatePullRequestTitleMock.mockClear()
+  })
+
+  it('updates the title locally in demo mode without calling GitHub and syncs the open tab', async () => {
+    const store = useReviewStore()
+    await store.loadMockPR()
+
+    await store.editPRTitle('  Updated demo title  ')
+
+    expect(store.pr?.title).toBe('Updated demo title')
+    expect(store.openTabs[0]?.title).toBe('Updated demo title')
+    expect(updatePullRequestTitleMock).not.toHaveBeenCalled()
+  })
+
+  it('sends the trimmed title to GitHub and syncs the tab, recent PRs, and cache', async () => {
+    fetchPullRequestMock.mockResolvedValueOnce(
+      makePR({ id: 'PR_node_title_1', owner: 'acme', repo: 'stroll', number: 15, title: 'Old title' }),
+    )
+    updatePullRequestTitleMock.mockResolvedValueOnce('Server-normalized title')
+
+    const auth = useAuthStore()
+    auth.pat = 'ghp_test_token'
+    const store = useReviewStore()
+    await store.loadPRByRepo('acme', 'stroll', 15)
+
+    await store.editPRTitle('  New title  ')
+
+    expect(updatePullRequestTitleMock).toHaveBeenCalledWith(
+      'ghp_test_token',
+      'PR_node_title_1',
+      'New title',
+    )
+    expect(store.pr?.title).toBe('Server-normalized title')
+    expect(store.openTabs.find((t) => t.key === 'acme/stroll#15')?.title).toBe(
+      'Server-normalized title',
+    )
+    expect(store.recentPRs.find((r) => r.summary.number === 15)?.summary.title).toBe(
+      'Server-normalized title',
+    )
+  })
+
+  it('rejects empty or whitespace-only titles without calling GitHub', async () => {
+    fetchPullRequestMock.mockResolvedValueOnce(
+      makePR({ owner: 'acme', repo: 'stroll', number: 16, title: 'Keep me' }),
+    )
+    const auth = useAuthStore()
+    auth.pat = 'ghp_test_token'
+    const store = useReviewStore()
+    await store.loadPRByRepo('acme', 'stroll', 16)
+
+    await expect(store.editPRTitle('   ')).rejects.toThrow('PR title cannot be empty')
+    expect(updatePullRequestTitleMock).not.toHaveBeenCalled()
+    expect(store.pr?.title).toBe('Keep me')
+  })
+
+  it('skips calling GitHub when the trimmed title is unchanged', async () => {
+    fetchPullRequestMock.mockResolvedValueOnce(
+      makePR({ owner: 'acme', repo: 'stroll', number: 17, title: 'Same title' }),
+    )
+    const auth = useAuthStore()
+    auth.pat = 'ghp_test_token'
+    const store = useReviewStore()
+    await store.loadPRByRepo('acme', 'stroll', 17)
+
+    await store.editPRTitle('  Same title  ')
+
+    expect(updatePullRequestTitleMock).not.toHaveBeenCalled()
+    expect(store.pr?.title).toBe('Same title')
+  })
+
+  it('keeps the previous title when GitHub rejects the update', async () => {
+    fetchPullRequestMock.mockResolvedValueOnce(
+      makePR({ owner: 'acme', repo: 'stroll', number: 18, title: 'Original title' }),
+    )
+    updatePullRequestTitleMock.mockRejectedValueOnce(new Error('Resource not accessible by integration'))
+    const auth = useAuthStore()
+    auth.pat = 'ghp_test_token'
+    const store = useReviewStore()
+    await store.loadPRByRepo('acme', 'stroll', 18)
+
+    await expect(store.editPRTitle('Denied title')).rejects.toThrow('Resource not accessible')
+    expect(store.pr?.title).toBe('Original title')
   })
 })
 
