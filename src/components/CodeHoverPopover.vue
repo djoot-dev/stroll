@@ -23,6 +23,7 @@ import {
   type HoverSymbolInfo,
   type SymbolUsage,
 } from '@/services/codeContext'
+import { parseDocComment } from '@/services/docComment'
 import { highlightLinesWithCodeMirror } from '@/services/highlighter'
 import { buildLineTokenParts } from '@/services/inlineDiff'
 import type { GitBlameInfo } from '@/services/native'
@@ -208,6 +209,26 @@ const highlightedValue = computed(() => (constValue.value ? highlightValue(const
 const highlightedBaseValue = computed(() =>
   changedFromValue.value ? highlightValue(changedFromValue.value) : [],
 )
+
+const parsedDocComment = computed(() => parseDocComment(props.info?.declaration.docComment))
+
+function docTagBadgeClass(kind: string): string {
+  switch (kind) {
+    case 'param':
+    case 'typeparam':
+      return 'bg-plum-soft text-plum-text'
+    case 'returns':
+    case 'value':
+      return 'bg-pine-soft text-pine-text'
+    case 'throws':
+    case 'exception':
+      return 'bg-crimson-soft text-crimson-text'
+    case 'deprecated':
+      return 'bg-ochre-soft text-ochre-text'
+    default:
+      return 'bg-canvas-elevated text-ink-muted'
+  }
+}
 
 function formatBlameDate(timestamp: number): string {
   if (!timestamp) return ''
@@ -499,10 +520,53 @@ function splitFilePath(path: string): { dir: string; name: string } {
 
       <!-- Leading Doc Comment -->
       <div
-        v-if="info?.declaration.docComment"
-        class="border-b border-border-muted bg-canvas-subtle/60 px-3 py-1.5 font-mono text-[11px] text-ink-muted whitespace-pre-wrap"
+        v-if="parsedDocComment"
+        data-testid="hover-doc-comment"
+        class="max-h-36 overflow-y-auto border-b border-border-muted bg-canvas-subtle/60 px-3 py-2 text-[11.5px] leading-relaxed text-ink-secondary"
       >
-        {{ info.declaration.docComment }}
+        <p
+          v-if="parsedDocComment.summary"
+          data-testid="hover-doc-summary"
+          class="whitespace-pre-wrap break-words"
+        >
+          {{ parsedDocComment.summary }}
+        </p>
+        <div
+          v-if="parsedDocComment.tags.length > 0"
+          class="space-y-1"
+          :class="{ 'mt-1.5': parsedDocComment.summary }"
+        >
+          <div
+            v-for="(tag, tIdx) in parsedDocComment.tags"
+            :key="`${tag.kind}-${tag.name ?? ''}-${tIdx}`"
+            data-testid="hover-doc-tag"
+            class="flex items-baseline gap-1.5 text-[11px] leading-snug"
+          >
+            <span
+              data-testid="hover-doc-tag-kind"
+              class="shrink-0 rounded px-1 py-px font-mono text-[10px] font-medium"
+              :class="docTagBadgeClass(tag.kind)"
+            >
+              @{{ tag.kind }}
+            </span>
+            <div class="min-w-0 flex-1 break-words">
+              <span
+                v-if="tag.name"
+                data-testid="hover-doc-tag-name"
+                class="mr-1 font-mono text-[10.5px] font-semibold text-ink"
+              >{{ tag.name }}</span>
+              <span
+                v-if="tag.type"
+                data-testid="hover-doc-tag-type"
+                class="mr-1 font-mono text-[10px] text-ink-faint"
+              >{{ '{' + tag.type + '}' }}</span>
+              <span
+                v-if="tag.description"
+                class="whitespace-pre-wrap text-ink-muted"
+              >{{ tag.description }}</span>
+            </div>
+          </div>
+        </div>
       </div>
 
       <!-- Highlighted Definition Snippet -->
