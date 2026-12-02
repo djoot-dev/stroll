@@ -221,24 +221,38 @@ function dismissPopoverOnScroll() {
   }
 }
 
-/** Line (in this file) of the "Used in" popover entry under the pointer. */
-const hoveredUsageLine = ref<number | null>(null)
+/** Line + side (in this file) of the "Used in" popover entry under the pointer. */
+const hoveredUsageTarget = ref<{ line: number; side: DiffSide } | null>(null)
 
 function handleUsageHover(usage: SymbolUsage | null) {
-  hoveredUsageLine.value = usage && usage.path === props.step.file.path ? usage.line : null
+  if (!usage || usage.path !== props.step.file.path) {
+    hoveredUsageTarget.value = null
+    return
+  }
+  const side: DiffSide =
+    usage.change === 'del' || props.step.file.headContent == null ? 'LEFT' : 'RIGHT'
+  hoveredUsageTarget.value = { line: usage.line, side }
 }
 
 watch(hoverState, (state) => {
-  if (!state) hoveredUsageLine.value = null
+  if (!state) hoveredUsageTarget.value = null
 })
 
-/** Usage line numbers refer to head content, or base content for deleted files. */
-function isHoveredUsageLine(line: { newLineNumber?: number | null; oldLineNumber?: number | null }) {
-  const target = hoveredUsageLine.value
+/** Matches a rendered diff line against the currently hovered "Used in" entry. */
+function isHoveredUsageLine(line: {
+  type?: 'add' | 'del' | 'context'
+  newLineNumber?: number | null
+  oldLineNumber?: number | null
+}) {
+  const target = hoveredUsageTarget.value
   if (target === null) return false
-  return props.step.file.headContent != null
-    ? line.newLineNumber === target
-    : line.oldLineNumber === target
+  if (target.side === 'LEFT') {
+    return (
+      line.oldLineNumber === target.line &&
+      (line.type === 'del' || line.newLineNumber == null)
+    )
+  }
+  return line.newLineNumber === target.line
 }
 
 const isGeneratedStep = computed(() =>
@@ -1537,10 +1551,10 @@ function handleNavigateBreadcrumb(index: number) {
   }
 }
 
-function handleJumpFromPopover(path: string, line?: number) {
+function handleJumpFromPopover(path: string, line?: number, side?: DiffSide) {
   closePopoverImmediately()
   if (line != null && line > 0) {
-    review.goToFileLine(path, line)
+    review.goToFileLine(path, line, side)
   } else {
     review.goToFile(path)
   }

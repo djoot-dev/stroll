@@ -13,6 +13,7 @@ import {
   findUsagesInPR,
   getEnclosingScope,
   getReplacedLinesForAddedLine,
+  groupUsagesByFile,
   maskCommentsAndStrings,
   navigateHoverStack,
   popHoverStack,
@@ -597,7 +598,7 @@ describe('resolveHoverSymbolWithRepoFallback caching', () => {
 
     const index = buildPRSymbolIndex(files)
     const hover = resolveHoverSymbol('Config', consumerFile, files, index)
-    expect(hover?.usages).toHaveLength(8)
+    expect(hover?.usages).toHaveLength(14)
     expect(hover?.totalUsages).toBe(14)
 
     // Verify maskCommentsAndStrings handles Python comments/f-strings and Rust lifetimes
@@ -693,5 +694,145 @@ describe('resolveHoverSymbolWithRepoFallback caching', () => {
       'WebhookDispatcher',
       'WebhookDeliveryResult',
     ])
+  })
+
+  it('collects all PR usages without truncating and classifies +/- vs untouched lines', () => {
+    const declFile: PRFile = {
+      path: 'src/types/billing.ts',
+      status: 'modified',
+      additions: 1,
+      deletions: 1,
+      patch: [
+        '@@ -1,3 +1,3 @@',
+        '-export interface BillingPlan { id: string }',
+        '+export interface BillingPlan { id: string; tier: string }',
+        ' export type PlanId = BillingPlan["id"]',
+      ].join('\n'),
+      baseContent: [
+        'export interface BillingPlan { id: string }',
+        'export type PlanId = BillingPlan["id"]',
+      ].join('\n'),
+      headContent: [
+        'export interface BillingPlan { id: string; tier: string }',
+        'export type PlanId = BillingPlan["id"]',
+      ].join('\n'),
+      language: 'typescript',
+    }
+
+    const untouchedHeavyFile: PRFile = {
+      path: 'src/services/legacyBilling.ts',
+      status: 'modified',
+      additions: 1,
+      deletions: 0,
+      patch: [
+        '@@ -1,3 +1,4 @@',
+        ' import type { BillingPlan } from "../types/billing"',
+        '+// unrelated comment',
+        ' export const a: BillingPlan = { id: "a", tier: "free" }',
+      ].join('\n'),
+      baseContent: null,
+      headContent: [
+        'import type { BillingPlan } from "../types/billing"',
+        '// unrelated comment',
+        ...Array.from({ length: 14 }, (_, idx) => `export const p${idx}: BillingPlan = { id: "${idx}", tier: "free" }`),
+      ].join('\n'),
+      language: 'typescript',
+    }
+
+    const mixedFile: PRFile = {
+      path: 'src/services/checkout.ts',
+      status: 'modified',
+      additions: 2,
+      deletions: 1,
+      patch: [
+        '@@ -1,4 +1,5 @@',
+        ' import type { BillingPlan } from "../types/billing"',
+        '-export function price(plan: BillingPlan) { return 0 }',
+        '+export function price(plan: BillingPlan, tax: number) { return tax }',
+        '+export function describe(plan: BillingPlan) { return plan.tier }',
+        ' export function fallback(plan: BillingPlan) { return plan.id }',
+      ].join('\n'),
+      baseContent: null,
+      headContent: [
+        'import type { BillingPlan } from "../types/billing"',
+        'export function price(plan: BillingPlan, tax: number) { return tax }',
+        'export function describe(plan: BillingPlan) { return plan.tier }',
+        'export function fallback(plan: BillingPlan) { return plan.id }',
+      ].join('\n'),
+      language: 'typescript',
+    }
+
+    const addedFile: PRFile = {
+      path: 'src/services/upgrade.ts',
+      status: 'added',
+      additions: 2,
+      deletions: 0,
+      patch: '',
+      baseContent: null,
+      headContent: [
+        'import type { BillingPlan } from "../types/billing"',
+        'export function upgrade(plan: BillingPlan) { return plan }',
+      ].join('\n'),
+      language: 'typescript',
+    }
+
+    const deletedFile: PRFile = {
+      path: 'src/services/oldPricing.ts',
+      status: 'deleted',
+      additions: 0,
+      deletions: 1,
+      patch: '',
+      baseContent: 'export function legacyPrice(plan: BillingPlan) { return 1 }',
+      headContent: null,
+      language: 'typescript',
+    }
+
+    const files = [declFile, untouchedHeavyFile, mixedFile, addedFile, deletedFile]
+    const index = buildPRSymbolIndex(files)
+    const info = resolveHoverSymbol('BillingPlan', mixedFile, files, index)
+
+    expect(info).not.toBeNull()
+    // 1 context in declFile (old '-' declaration line excluded)
+    // + 15 context in untouchedHeavyFile
+    // + 5 in mixedFile (2 add, 1 del, 2 context)
+    // + 2 add in addedFile
+    // + 1 del in deletedFile
+    // = 24 total PR locations
+    expect(info!.usages).toHaveLength(24)
+
+    const groups = groupUsagesByFile(info!.usages)
+    // Files with changed (+/-) usages come first, ordered by changedCount desc:
+    // 1. checkout.ts (3 changed: +2, -1; 2 untouched)
+    // 2. upgrade.ts (2 changed: +2)
+    // 3. oldPricing.ts (1 changed: -1)
+    // 4. legacyBilling.ts (0 changed; 15 untouched)
+    // 5. billing.ts (0 changed; 1 untouched)
+    expect(groups.map((g) => g.path)).toEqual([
+      'src/services/checkout.ts',
+      'src/services/upgrade.ts',
+      'src/services/oldPricing.ts',
+      'src/services/legacyBilling.ts',
+      'src/types/billing.ts',
+    ])
+
+    const checkoutGroup = groups[0]
+    expect(checkoutGroup.addedCount).toBe(2)
+    expect(checkoutGroup.deletedCount).toBe(1)
+    expect(checkoutGroup.contextCount).toBe(2)
+    expect(checkoutGroup.changedCount).toBe(3)
+    // Within checkout.ts, changed (+/-) lines are prioritized ahead of untouched lines
+    expect(checkoutGroup.usages.map((u) => `${u.change}:${u.line}`)).toEqual([
+      'del:2',
+      'add:2',
+      'add:3',
+      'context:1',
+      'context:4',
+    ])
+
+    // Explicit limit parameter is still respected when callers request a cap
+    const capped = findUsagesInPR('BillingPlan', declFile.path, 1, files, 5, 'head', 1)
+    expect(capped.usages).toHaveLength(5)
+    expect(capped.total).toBe(24)
+    expect(capped.usages.every((u) => u.change === 'add' || u.change === 'del')).toBe(true)
   })
 })
