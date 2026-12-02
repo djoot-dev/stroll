@@ -35,7 +35,6 @@ const props = defineProps<{
   y: number
   breadcrumbs?: readonly string[]
   hoverableSymbols?: HoverableSymbols | null
-  requireAltForHover?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -64,7 +63,6 @@ const symbolIdentity = computed(() =>
 
 // Reset toggle state when hovering a different target (without resetting on in-place snippet expansion).
 watch([symbolIdentity, () => props.defaultShowBefore, () => props.x, () => props.y], () => {
-  clearDrillHoverTimer()
   showBefore.value = Boolean(props.defaultShowBefore)
   showReplaced.value = false
   void nextTick(() => measure())
@@ -157,32 +155,8 @@ const tokenizedSnippet = computed(() => {
   return lines.map((spans) => buildLineTokenParts(spans, symbols))
 })
 
-const DRILL_HOVER_DELAY_MS = 450
-let drillHoverTimer: number | null = null
-
-function clearDrillHoverTimer() {
-  if (drillHoverTimer !== null) {
-    window.clearTimeout(drillHoverTimer)
-    drillHoverTimer = null
-  }
-}
-
 function handleSnippetIdentClick(ident: string) {
-  clearDrillHoverTimer()
   emit('drillDown', ident)
-}
-
-function handleSnippetIdentMouseEnter(event: MouseEvent, ident: string) {
-  if (props.requireAltForHover && !event.altKey) return
-  clearDrillHoverTimer()
-  drillHoverTimer = window.setTimeout(() => {
-    drillHoverTimer = null
-    emit('drillDown', ident)
-  }, DRILL_HOVER_DELAY_MS)
-}
-
-function handleSnippetIdentMouseLeave() {
-  clearDrillHoverTimer()
 }
 
 const KIND_LABELS: Record<string, string> = { enumMember: 'enum member' }
@@ -279,7 +253,6 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
-  clearDrillHoverTimer()
   emit('usageHover', null)
   window.removeEventListener('resize', handleWindowResize)
   resizeObserver?.disconnect()
@@ -513,10 +486,8 @@ const hasBeforeAfter = computed(
               data-testid="hover-snippet-ident"
               :data-ident="pt.ident"
               :class="[pt.className, 'cursor-pointer rounded-[2px] underline decoration-terra/40 decoration-dotted underline-offset-2 transition-colors hover:bg-terra-soft/50 hover:decoration-terra']"
-              :title="`Inspect ${pt.ident}`"
+              :title="`Click to inspect ${pt.ident}`"
               @click.stop="handleSnippetIdentClick(pt.ident)"
-              @mouseenter="handleSnippetIdentMouseEnter($event, pt.ident)"
-              @mouseleave="handleSnippetIdentMouseLeave"
             >{{ pt.text }}</span><span v-else :class="pt.className">{{ pt.text }}</span></template>
           </div>
         </div>

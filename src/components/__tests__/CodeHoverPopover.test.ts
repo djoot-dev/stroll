@@ -292,17 +292,7 @@ describe('CodeHoverPopover', () => {
     app.unmount()
   })
 
-  it('hides breadcrumbs at depth 1 and emits drillDown on snippet identifier click or hover dwell', async () => {
-    vi.useFakeTimers()
-    vi.stubGlobal('window', {
-      innerWidth: 1280,
-      innerHeight: 800,
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-      setTimeout: globalThis.setTimeout.bind(globalThis),
-      clearTimeout: globalThis.clearTimeout.bind(globalThis),
-    })
-
+  it('hides breadcrumbs at depth 1 and emits drillDown only on snippet identifier click (not hover)', async () => {
     const { body, root, createApp } = createMockHost()
     const onDrillDown = vi.fn()
     const hoverable: HoverableSymbols = {
@@ -325,7 +315,6 @@ describe('CodeHoverPopover', () => {
       y: 100,
       breadcrumbs: ['OrderService'],
       hoverableSymbols: hoverable,
-      requireAltForHover: false,
       onDrillDown,
     })
     app.provide(ssrContextKey, { modules: new Set() })
@@ -341,25 +330,16 @@ describe('CodeHoverPopover', () => {
     expect(idents[0]!.props['data-ident']).toBe('Order')
     expect(textOf(idents[0]!)).toBe('Order')
 
+    // Hovering inside the popover snippet does not attach drill-down mouseenter/mouseleave handlers
+    expect(idents[0]!.props.onMouseenter).toBeUndefined()
+    expect(idents[0]!.props.onMouseleave).toBeUndefined()
+
     // Click drills down immediately
     ;(idents[0]!.props.onClick as (e: { stopPropagation: () => void }) => void)({
       stopPropagation: () => {},
     })
     expect(onDrillDown).toHaveBeenCalledTimes(1)
     expect(onDrillDown).toHaveBeenCalledWith('Order')
-
-    // Hovering and leaving before dwell cancels drillDown
-    ;(idents[0]!.props.onMouseenter as (e: { altKey: boolean }) => void)({ altKey: false })
-    vi.advanceTimersByTime(200)
-    ;(idents[0]!.props.onMouseleave as () => void)()
-    vi.advanceTimersByTime(500)
-    expect(onDrillDown).toHaveBeenCalledTimes(1)
-
-    // Dwelling on hover emits drillDown
-    ;(idents[0]!.props.onMouseenter as (e: { altKey: boolean }) => void)({ altKey: false })
-    vi.advanceTimersByTime(450)
-    expect(onDrillDown).toHaveBeenCalledTimes(2)
-    expect(onDrillDown).toHaveBeenLastCalledWith('Order')
 
     app.unmount()
   })

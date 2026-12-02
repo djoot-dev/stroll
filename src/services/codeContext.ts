@@ -1794,7 +1794,7 @@ export function createHoverableSymbolsForDeclaration(
 }
 
 /**
- * Resolves an identifier clicked or hovered inside a popover's definition snippet.
+ * Resolves an identifier clicked inside a popover's definition snippet.
  * Uses `fromDecl`'s file as the import/visibility scope, while computing `isSameFile`
  * relative to `diffFilePath` (the file currently open in the diff viewer).
  */
