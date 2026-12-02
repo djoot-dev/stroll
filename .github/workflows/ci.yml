@@ -4,6 +4,10 @@ on:
   pull_request:
     branches:
       - main
+  # Run on main pushes so PR runs can restore the ci-linux Rust cache from refs/heads/main.
+  push:
+    branches:
+      - main
   workflow_dispatch:
 
 concurrency:
