@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import {
+  ArrowLeft,
   ArrowRight,
   ArrowUpRight,
+  ChevronRight,
   ChevronsDown,
   Ellipsis,
   Equal,
@@ -11,14 +13,16 @@ import {
   Layers,
   X,
 } from '@lucide/vue'
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   DEFAULT_SNIPPET_LINES,
   hiddenSnippetLines,
+  type HoverableSymbols,
   type HoverSymbolInfo,
   type SymbolUsage,
 } from '@/services/codeContext'
 import { highlightLinesWithCodeMirror } from '@/services/highlighter'
+import { buildLineTokenParts } from '@/services/inlineDiff'
 import type { GitBlameInfo } from '@/services/native'
 import { computePopoverPosition } from '@/services/popoverPosition'
 
@@ -29,6 +33,9 @@ const props = defineProps<{
   defaultShowBefore?: boolean
   x: number
   y: number
+  breadcrumbs?: readonly string[]
+  hoverableSymbols?: HoverableSymbols | null
+  requireAltForHover?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -40,6 +47,10 @@ const emit = defineEmits<{
   (e: 'expandSnippet', maxLines: number): void
   /** Pointer entered (usage) or left (null) a "Used in" entry. */
   (e: 'usageHover', usage: SymbolUsage | null): void
+  /** Drill into an identifier inside the definition snippet. */
+  (e: 'drillDown', identifier: string): void
+  /** Navigate back to a specific breadcrumb index in the hover stack. */
+  (e: 'navigateBreadcrumb', index: number): void
 }>()
 
 const showBefore = ref(Boolean(props.defaultShowBefore))
@@ -53,8 +64,10 @@ const symbolIdentity = computed(() =>
 
 // Reset toggle state when hovering a different target (without resetting on in-place snippet expansion).
 watch([symbolIdentity, () => props.defaultShowBefore, () => props.x, () => props.y], () => {
+  clearDrillHoverTimer()
   showBefore.value = Boolean(props.defaultShowBefore)
   showReplaced.value = false
+  void nextTick(() => measure())
 })
 
 watch(
@@ -127,6 +140,50 @@ const highlightedSnippet = computed(() => {
     props.info.declaration.language,
   )
 })
+
+const tokenizedSnippet = computed(() => {
+  if (!props.info) return []
+  const lines = highlightedSnippet.value
+  const symbols = props.hoverableSymbols
+  if (!symbols) {
+    return lines.map((spans) =>
+      spans.map((sp) => ({
+        text: sp.text,
+        className: sp.className,
+        ident: null as string | null,
+      })),
+    )
+  }
+  return lines.map((spans) => buildLineTokenParts(spans, symbols))
+})
+
+const DRILL_HOVER_DELAY_MS = 450
+let drillHoverTimer: number | null = null
+
+function clearDrillHoverTimer() {
+  if (drillHoverTimer !== null) {
+    window.clearTimeout(drillHoverTimer)
+    drillHoverTimer = null
+  }
+}
+
+function handleSnippetIdentClick(ident: string) {
+  clearDrillHoverTimer()
+  emit('drillDown', ident)
+}
+
+function handleSnippetIdentMouseEnter(event: MouseEvent, ident: string) {
+  if (props.requireAltForHover && !event.altKey) return
+  clearDrillHoverTimer()
+  drillHoverTimer = window.setTimeout(() => {
+    drillHoverTimer = null
+    emit('drillDown', ident)
+  }, DRILL_HOVER_DELAY_MS)
+}
+
+function handleSnippetIdentMouseLeave() {
+  clearDrillHoverTimer()
+}
 
 const KIND_LABELS: Record<string, string> = { enumMember: 'enum member' }
 
@@ -222,6 +279,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  clearDrillHoverTimer()
   emit('usageHover', null)
   window.removeEventListener('resize', handleWindowResize)
   resizeObserver?.disconnect()
@@ -268,6 +326,53 @@ const hasBeforeAfter = computed(
       @mouseleave="emit('mouseleave')"
       @click.stop
     >
+      <!-- Nested Drill-Down Breadcrumbs -->
+      <div
+        v-if="breadcrumbs && breadcrumbs.length > 1"
+        data-testid="hover-breadcrumbs"
+        class="flex items-center gap-1 border-b border-border-muted bg-canvas px-2.5 py-1.5"
+      >
+        <button
+          data-testid="hover-breadcrumb-back"
+          class="inline-flex shrink-0 items-center justify-center rounded p-0.5 text-ink-muted transition-colors hover:bg-canvas-elevated hover:text-ink"
+          title="Back (Backspace)"
+          aria-label="Back to previous symbol"
+          @click="emit('navigateBreadcrumb', breadcrumbs.length - 2)"
+        >
+          <ArrowLeft class="h-3 w-3" />
+        </button>
+        <nav
+          aria-label="Symbol breadcrumb"
+          class="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto whitespace-nowrap"
+        >
+          <template v-for="(crumb, idx) in breadcrumbs" :key="`${crumb}-${idx}`">
+            <ChevronRight
+              v-if="idx > 0"
+              class="h-3 w-3 shrink-0 text-ink-faint"
+              aria-hidden="true"
+            />
+            <button
+              v-if="idx < breadcrumbs.length - 1"
+              data-testid="hover-breadcrumb-item"
+              class="max-w-[160px] truncate rounded px-1 py-0.5 font-mono text-[10.5px] text-ink-muted transition-colors hover:bg-canvas-elevated hover:text-terra-text"
+              :title="crumb"
+              @click="emit('navigateBreadcrumb', idx)"
+            >
+              {{ crumb }}
+            </button>
+            <span
+              v-else
+              data-testid="hover-breadcrumb-current"
+              class="max-w-[180px] truncate px-1 py-0.5 font-mono text-[10.5px] font-semibold text-ink"
+              :title="crumb"
+              aria-current="location"
+            >
+              {{ crumb }}
+            </span>
+          </template>
+        </nav>
+      </div>
+
       <!-- Header -->
       <div
         v-if="info"
@@ -399,11 +504,20 @@ const hasBeforeAfter = computed(
           :class="isSnippetExpanded ? 'max-h-[min(60vh,32rem)]' : 'max-h-48'"
         >
           <div
-            v-for="(spans, lIdx) in highlightedSnippet"
+            v-for="(parts, lIdx) in tokenizedSnippet"
             :key="lIdx"
             class="whitespace-pre text-ink"
           >
-            <span v-for="(sp, sIdx) in spans" :key="sIdx" :class="sp.className">{{ sp.text }}</span>
+            <template v-for="(pt, pIdx) in parts" :key="pIdx"><span
+              v-if="pt.ident"
+              data-testid="hover-snippet-ident"
+              :data-ident="pt.ident"
+              :class="[pt.className, 'cursor-pointer rounded-[2px] underline decoration-terra/40 decoration-dotted underline-offset-2 transition-colors hover:bg-terra-soft/50 hover:decoration-terra']"
+              :title="`Inspect ${pt.ident}`"
+              @click.stop="handleSnippetIdentClick(pt.ident)"
+              @mouseenter="handleSnippetIdentMouseEnter($event, pt.ident)"
+              @mouseleave="handleSnippetIdentMouseLeave"
+            >{{ pt.text }}</span><span v-else :class="pt.className">{{ pt.text }}</span></template>
           </div>
         </div>
 

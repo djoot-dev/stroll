@@ -4,6 +4,7 @@ import {
   buildPRSymbolIndex,
   clearRepoSymbolCache,
   createHoverableSymbols,
+  createHoverableSymbolsForDeclaration,
   DEFAULT_SNIPPET_LINES,
   expandDeclarationSnippets,
   extractImportedSymbolNames,
@@ -13,8 +14,12 @@ import {
   getEnclosingScope,
   getReplacedLinesForAddedLine,
   maskCommentsAndStrings,
+  navigateHoverStack,
+  popHoverStack,
+  pushHoverStack,
   resolveHoverSymbol,
   resolveHoverSymbolWithRepoFallback,
+  resolveNestedHoverSymbol,
 } from '@/services/codeContext'
 import { buildDiffSegments } from '@/services/diffParser'
 import * as native from '@/services/native'
@@ -610,5 +615,83 @@ describe('resolveHoverSymbolWithRepoFallback caching', () => {
     )
     expect(rsMasked).toContain('Config')
     expect(rsMasked.match(/Config/g)).toHaveLength(1)
+  })
+
+  it('supports nested drill-down resolution and cycle-free hover breadcrumb stacks', async () => {
+    const index = buildPRSymbolIndex(MOCK_PR.files)
+    const dispatcherFile = MOCK_PR.files.find((f) =>
+      f.path.endsWith('webhookDispatcher.ts'),
+    )!
+
+    // Step 1: hover WebhookDispatcher in webhookDispatcher.ts
+    const root = resolveHoverSymbol('WebhookDispatcher', dispatcherFile, MOCK_PR.files, index)!
+    expect(root.declaration.name).toBe('WebhookDispatcher')
+    expect(root.isSameFile).toBe(true)
+
+    const rootHoverable = createHoverableSymbolsForDeclaration(
+      root.declaration,
+      MOCK_PR.files,
+      index,
+    )
+    // Self-reference excluded, referenced types included
+    expect(rootHoverable.has('WebhookDispatcher')).toBe(false)
+    expect(rootHoverable.has('WebhookDeliveryResult')).toBe(true)
+    expect(rootHoverable.has('EndpointRateLimiter')).toBe(true)
+
+    // Step 2: drill into WebhookDeliveryResult (in src/types/webhook.ts)
+    const level2 = await resolveNestedHoverSymbol(
+      'WebhookDeliveryResult',
+      root.declaration,
+      dispatcherFile.path,
+      MOCK_PR.files,
+      index,
+    )
+    expect(level2).not.toBeNull()
+    expect(level2!.declaration.path).toBe('src/types/webhook.ts')
+    expect(level2!.isSameFile).toBe(false)
+
+    // Step 3: drill into DeliveryStatus (also in src/types/webhook.ts)
+    // isSameFile should still be false relative to the open diff file (webhookDispatcher.ts)
+    const level3 = await resolveNestedHoverSymbol(
+      'DeliveryStatus',
+      level2!.declaration,
+      dispatcherFile.path,
+      MOCK_PR.files,
+      index,
+    )
+    expect(level3).not.toBeNull()
+    expect(level3!.declaration.name).toBe('DeliveryStatus')
+    expect(level3!.declaration.path).toBe('src/types/webhook.ts')
+    expect(level3!.isSameFile).toBe(false)
+
+    // Stack operations: push, cycle collapse, navigate, pop
+    let stack = [root]
+    stack = pushHoverStack(stack, level2!)
+    stack = pushHoverStack(stack, level3!)
+    expect(stack.map((s) => s.declaration.name)).toEqual([
+      'WebhookDispatcher',
+      'WebhookDeliveryResult',
+      'DeliveryStatus',
+    ])
+
+    // Revisiting an earlier symbol collapses the stack back to it (no cycle)
+    const collapsed = pushHoverStack(stack, root)
+    expect(collapsed.map((s) => s.declaration.name)).toEqual(['WebhookDispatcher'])
+
+    // Pop steps back one level and never removes root
+    expect(popHoverStack(stack).map((s) => s.declaration.name)).toEqual([
+      'WebhookDispatcher',
+      'WebhookDeliveryResult',
+    ])
+    expect(popHoverStack([root]).map((s) => s.declaration.name)).toEqual(['WebhookDispatcher'])
+
+    // Navigate jumps directly to any breadcrumb index
+    expect(navigateHoverStack(stack, 0).map((s) => s.declaration.name)).toEqual([
+      'WebhookDispatcher',
+    ])
+    expect(navigateHoverStack(stack, 1).map((s) => s.declaration.name)).toEqual([
+      'WebhookDispatcher',
+      'WebhookDeliveryResult',
+    ])
   })
 })

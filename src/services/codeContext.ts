@@ -1700,6 +1700,145 @@ export async function resolveHoverSymbolWithRepoFallback(
   }
 }
 
+export const MAX_HOVER_STACK_DEPTH = 12
+
+function isSameDeclaration(a: SymbolDeclaration, b: SymbolDeclaration): boolean {
+  return a.name === b.name && a.path === b.path && a.line === b.line
+}
+
+/**
+ * Pushes a drilled-down symbol onto the hover breadcrumb stack.
+ * If the target symbol is already in the stack, collapses back to that entry
+ * instead of creating a cycle.
+ */
+export function pushHoverStack(
+  stack: readonly HoverSymbolInfo[],
+  next: HoverSymbolInfo,
+  maxDepth = MAX_HOVER_STACK_DEPTH,
+): HoverSymbolInfo[] {
+  const existingIdx = stack.findIndex((entry) =>
+    isSameDeclaration(entry.declaration, next.declaration),
+  )
+  if (existingIdx >= 0) {
+    return stack.slice(0, existingIdx + 1)
+  }
+  const updated = [...stack, next]
+  return updated.length > maxDepth ? updated.slice(updated.length - maxDepth) : updated
+}
+
+/**
+ * Navigates to a specific breadcrumb index in the hover stack, trimming deeper entries.
+ */
+export function navigateHoverStack(
+  stack: readonly HoverSymbolInfo[],
+  index: number,
+): HoverSymbolInfo[] {
+  if (stack.length === 0) return []
+  const clamped = Math.max(0, Math.min(index, stack.length - 1))
+  return stack.slice(0, clamped + 1)
+}
+
+/**
+ * Steps one level back in the hover stack while keeping the root entry intact.
+ */
+export function popHoverStack(stack: readonly HoverSymbolInfo[]): HoverSymbolInfo[] {
+  if (stack.length <= 1) return [...stack]
+  return stack.slice(0, -1)
+}
+
+/**
+ * Builds the set of hoverable/clickable identifiers inside a popover's definition snippet,
+ * scoped to `decl.path` and excluding self-references to `decl.name`.
+ */
+export function createHoverableSymbolsForDeclaration(
+  decl: SymbolDeclaration,
+  allFiles: PRFile[],
+  index: PRSymbolIndex,
+  repoPath: string | null = null,
+  csharpIndex: CSharpTypeIndex | null = null,
+  side: HoverSide = decl.isRemovedInPR ? 'base' : 'head',
+): HoverableSymbols {
+  const contextFile = allFiles.find((f) => f.path === decl.path)
+  const currentContent = contextFile
+    ? side === 'base'
+      ? (contextFile.baseContent ?? contextFile.headContent)
+      : (contextFile.headContent ?? contextFile.baseContent)
+    : (decl.headFullSnippet ?? decl.headSnippet)
+
+  let repoNames: Set<string> | null = null
+  if (repoPath && isTauriRuntime()) {
+    repoNames = new Set<string>()
+    if (contextFile) {
+      for (const name of extractImportedSymbolNames(currentContent)) {
+        repoNames.add(name)
+      }
+    }
+    if (csharpIndex && isCSharpPath(decl.path)) {
+      for (const name of csharpIndex.keys()) repoNames.add(name)
+    }
+  }
+
+  const base = createHoverableSymbols({
+    index,
+    currentPath: decl.path,
+    currentContent,
+    repoNames,
+    side,
+  })
+  return {
+    has(name: string): boolean {
+      if (name === decl.name) return false
+      return base.has(name)
+    },
+  }
+}
+
+/**
+ * Resolves an identifier clicked or hovered inside a popover's definition snippet.
+ * Uses `fromDecl`'s file as the import/visibility scope, while computing `isSameFile`
+ * relative to `diffFilePath` (the file currently open in the diff viewer).
+ */
+export async function resolveNestedHoverSymbol(
+  identifier: string,
+  fromDecl: SymbolDeclaration,
+  diffFilePath: string,
+  allFiles: PRFile[],
+  index: PRSymbolIndex,
+  repoPath: string | null = null,
+  csharpIndex: CSharpTypeIndex | null = null,
+  cacheVersion = '',
+  side: HoverSide = fromDecl.isRemovedInPR ? 'base' : 'head',
+): Promise<HoverSymbolInfo | null> {
+  if (!identifier || identifier === fromDecl.name) return null
+  const contextFile: PRFile =
+    allFiles.find((f) => f.path === fromDecl.path) ?? {
+      path: fromDecl.path,
+      status: 'modified',
+      additions: 0,
+      deletions: 0,
+      patch: '',
+      baseContent: null,
+      headContent: fromDecl.headFullSnippet ?? fromDecl.headSnippet,
+      language: fromDecl.language,
+    }
+
+  const resolved = await resolveHoverSymbolWithRepoFallback(
+    identifier,
+    contextFile,
+    allFiles,
+    index,
+    repoPath,
+    csharpIndex,
+    cacheVersion,
+    side,
+  )
+  if (!resolved) return null
+  return {
+    ...resolved,
+    isSameFile: resolved.declaration.path === diffFilePath,
+  }
+}
+
 const SCOPE_PATTERNS: Array<{ regex: RegExp; format: (m: RegExpMatchArray) => string }> = [
   {
     regex: /^\s*namespace\s+([A-Za-z_][\w.]*)/,
