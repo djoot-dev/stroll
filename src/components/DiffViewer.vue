@@ -3654,7 +3654,6 @@ const splitFilePath = computed(() => {
       :default-show-before="hoverState.preferBase"
       :breadcrumbs="hoverBreadcrumbs"
       :hoverable-symbols="popoverHoverableSymbols"
-      :require-alt-for-hover="settings.requireAltForHover"
       :x="hoverState.x"
       :y="hoverState.y"
       @mouseenter="handlePopoverMouseEnter"
