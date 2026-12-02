@@ -55,10 +55,24 @@ export interface SymbolDeclaration {
   fileLocal?: boolean
 }
 
+export type SymbolUsageChange = 'add' | 'del' | 'context'
+
 export interface SymbolUsage {
   path: string
   line: number
   preview: string
+  /** Whether this reference is on an added (+), deleted (-), or untouched line in the PR. */
+  change: SymbolUsageChange
+}
+
+export interface SymbolUsageFileGroup {
+  path: string
+  /** Usages in this file, ordered with changed (+/-) lines first, then untouched lines. */
+  usages: SymbolUsage[]
+  addedCount: number
+  deletedCount: number
+  contextCount: number
+  changedCount: number
 }
 
 export interface SymbolUsagesResult {
@@ -884,48 +898,284 @@ export function maskCommentsAndStrings(content: string, language: string): strin
   return out.join('')
 }
 
+interface PatchLineChanges {
+  addedLineNumbers: Set<number>
+  deletedLineNumbers: Set<number>
+  addedLines: Array<{ line: number; content: string }>
+  deletedLines: Array<{ line: number; content: string }>
+  contextLines: Array<{ line: number; content: string }>
+}
+
+function extractPatchLineChanges(patch: string | null | undefined): PatchLineChanges {
+  const addedLineNumbers = new Set<number>()
+  const deletedLineNumbers = new Set<number>()
+  const addedLines: Array<{ line: number; content: string }> = []
+  const deletedLines: Array<{ line: number; content: string }> = []
+  const contextLines: Array<{ line: number; content: string }> = []
+
+  if (!patch || !patch.trim()) {
+    return { addedLineNumbers, deletedLineNumbers, addedLines, deletedLines, contextLines }
+  }
+
+  let oldLine = 0
+  let newLine = 0
+  let inHunk = false
+
+  for (const raw of patch.split('\n')) {
+    const headerMatch = raw.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/)
+    if (headerMatch) {
+      oldLine = Number(headerMatch[1])
+      newLine = Number(headerMatch[2])
+      inHunk = true
+      continue
+    }
+
+    if (!inHunk) continue
+    if (raw.startsWith('\\ No newline at end of file')) continue
+
+    const prefix = raw[0]
+    const content = raw.slice(1)
+    if (prefix === '+') {
+      addedLineNumbers.add(newLine)
+      addedLines.push({ line: newLine, content })
+      newLine += 1
+    } else if (prefix === '-') {
+      deletedLineNumbers.add(oldLine)
+      deletedLines.push({ line: oldLine, content })
+      oldLine += 1
+    } else {
+      contextLines.push({ line: newLine, content: prefix === ' ' ? content : raw })
+      oldLine += 1
+      newLine += 1
+    }
+  }
+
+  return { addedLineNumbers, deletedLineNumbers, addedLines, deletedLines, contextLines }
+}
+
+function isChangedUsage(usage: SymbolUsage): boolean {
+  return usage.change === 'add' || usage.change === 'del'
+}
+
+function compareUsageWithinFile(a: SymbolUsage, b: SymbolUsage): number {
+  const aChanged = isChangedUsage(a)
+  const bChanged = isChangedUsage(b)
+  if (aChanged !== bChanged) return aChanged ? -1 : 1
+  if (a.line !== b.line) return a.line - b.line
+  if (a.change !== b.change) {
+    if (a.change === 'del') return -1
+    if (b.change === 'del') return 1
+  }
+  return 0
+}
+
+/**
+ * Groups symbol usages by file for blast-radius inspection:
+ * - Files with changed (+/-) line usages come first, ordered by changed count desc, then total count desc.
+ * - Within each file, changed (+/-) usages come before untouched lines.
+ */
+export function groupUsagesByFile(usages: SymbolUsage[]): SymbolUsageFileGroup[] {
+  if (usages.length === 0) return []
+
+  const byPath = new Map<string, { firstIndex: number; usages: SymbolUsage[] }>()
+  usages.forEach((usage, idx) => {
+    const existing = byPath.get(usage.path)
+    if (existing) {
+      existing.usages.push(usage)
+    } else {
+      byPath.set(usage.path, { firstIndex: idx, usages: [usage] })
+    }
+  })
+
+  const groups: Array<SymbolUsageFileGroup & { firstIndex: number }> = []
+  for (const [path, entry] of byPath.entries()) {
+    const sorted = [...entry.usages].sort(compareUsageWithinFile)
+    let addedCount = 0
+    let deletedCount = 0
+    let contextCount = 0
+    for (const u of sorted) {
+      if (u.change === 'add') addedCount += 1
+      else if (u.change === 'del') deletedCount += 1
+      else contextCount += 1
+    }
+    groups.push({
+      path,
+      usages: sorted,
+      addedCount,
+      deletedCount,
+      contextCount,
+      changedCount: addedCount + deletedCount,
+      firstIndex: entry.firstIndex,
+    })
+  }
+
+  groups.sort((a, b) => {
+    const aHasChanged = a.changedCount > 0
+    const bHasChanged = b.changedCount > 0
+    if (aHasChanged !== bHasChanged) return aHasChanged ? -1 : 1
+    if (a.changedCount !== b.changedCount) return b.changedCount - a.changedCount
+    if (a.usages.length !== b.usages.length) return b.usages.length - a.usages.length
+    return a.firstIndex - b.firstIndex
+  })
+
+  return groups.map(({ firstIndex: _firstIndex, ...group }) => group)
+}
+
+function isSameSymbolDeclarationLine(line: string, symbolName: string): boolean {
+  const m = line.match(DECL_REGEX)
+  return Boolean(m && m[2] === symbolName)
+}
+
 /**
  * Finds call sites / references to `symbolName` across all PR files (excluding the declaration
- * line itself and ignoring matches inside comments or string literals).
- * Returns up to `limit` sample usages plus the exact `total` count across the PR.
+ * line itself and ignoring matches inside comments or string literals), classifying each
+ * location as added (`+`), deleted (`-`), or untouched (`context`) and prioritizing
+ * changed-line usages first.
+ * Returns up to `limit` usages (or all when omitted) plus the exact `total` count across the PR.
  */
 export function findUsagesInPR(
   symbolName: string,
   declPath: string,
   declLine: number,
   files: PRFile[],
-  limit = 8,
+  limit?: number,
   side: HoverSide = 'head',
+  baseDeclLine?: number | null,
 ): SymbolUsagesResult {
-  const usages: SymbolUsage[] = []
-  let total = 0
+  const rawUsages: SymbolUsage[] = []
   const escaped = symbolName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   const wordRegex = new RegExp(`\\b${escaped}\\b`)
 
   for (const file of files) {
-    const content =
-      side === 'base' ? (file.baseContent ?? '') : (file.headContent ?? file.baseContent)
-    if (!content) continue
-    const originalLines = content.split('\n')
-    const maskedLines = maskCommentsAndStrings(content, file.language).split('\n')
+    const patchChanges = extractPatchLineChanges(file.patch)
 
-    for (let i = 0; i < originalLines.length; i++) {
-      const lineNum = i + 1
-      if (file.path === declPath && lineNum === declLine) continue
-      if (wordRegex.test(maskedLines[i] ?? '')) {
-        total += 1
-        if (usages.length < limit) {
-          usages.push({
+    if (side === 'base') {
+      const content = file.baseContent ?? ''
+      if (!content) continue
+      const originalLines = content.split('\n')
+      const maskedLines = maskCommentsAndStrings(content, file.language).split('\n')
+      const allDeleted = file.status === 'deleted'
+
+      for (let i = 0; i < originalLines.length; i++) {
+        const lineNum = i + 1
+        if (file.path === declPath && lineNum === declLine) continue
+        if (wordRegex.test(maskedLines[i] ?? '')) {
+          rawUsages.push({
             path: file.path,
             line: lineNum,
             preview: originalLines[i].trim(),
+            change: allDeleted || patchChanges.deletedLineNumbers.has(lineNum) ? 'del' : 'context',
+          })
+        }
+      }
+      continue
+    }
+
+    if (file.status === 'deleted') {
+      if (file.baseContent) {
+        const originalLines = file.baseContent.split('\n')
+        const maskedLines = maskCommentsAndStrings(file.baseContent, file.language).split('\n')
+        for (let i = 0; i < originalLines.length; i++) {
+          const lineNum = i + 1
+          if (file.path === declPath && (lineNum === declLine || lineNum === baseDeclLine)) continue
+          if (wordRegex.test(maskedLines[i] ?? '')) {
+            rawUsages.push({
+              path: file.path,
+              line: lineNum,
+              preview: originalLines[i].trim(),
+              change: 'del',
+            })
+          }
+        }
+      } else {
+        for (const del of patchChanges.deletedLines) {
+          if (file.path === declPath && (del.line === declLine || del.line === baseDeclLine)) continue
+          const masked = maskCommentsAndStrings(del.content, file.language)
+          if (wordRegex.test(masked)) {
+            rawUsages.push({
+              path: file.path,
+              line: del.line,
+              preview: del.content.trim(),
+              change: 'del',
+            })
+          }
+        }
+      }
+      continue
+    }
+
+    if (file.headContent != null) {
+      const originalLines = file.headContent.split('\n')
+      const maskedLines = maskCommentsAndStrings(file.headContent, file.language).split('\n')
+      const allAdded = file.status === 'added'
+      for (let i = 0; i < originalLines.length; i++) {
+        const lineNum = i + 1
+        if (file.path === declPath && lineNum === declLine) continue
+        if (wordRegex.test(maskedLines[i] ?? '')) {
+          rawUsages.push({
+            path: file.path,
+            line: lineNum,
+            preview: originalLines[i].trim(),
+            change: allAdded || patchChanges.addedLineNumbers.has(lineNum) ? 'add' : 'context',
+          })
+        }
+      }
+    } else {
+      for (const added of patchChanges.addedLines) {
+        if (file.path === declPath && added.line === declLine) continue
+        if (wordRegex.test(maskCommentsAndStrings(added.content, file.language))) {
+          rawUsages.push({
+            path: file.path,
+            line: added.line,
+            preview: added.content.trim(),
+            change: 'add',
+          })
+        }
+      }
+      for (const ctx of patchChanges.contextLines) {
+        if (file.path === declPath && ctx.line === declLine) continue
+        if (wordRegex.test(maskCommentsAndStrings(ctx.content, file.language))) {
+          rawUsages.push({
+            path: file.path,
+            line: ctx.line,
+            preview: ctx.content.trim(),
+            change: 'context',
           })
         }
       }
     }
+
+    // Also include deleted (-) lines from modified/renamed files
+    for (const del of patchChanges.deletedLines) {
+      if (
+        file.path === declPath &&
+        ((baseDeclLine != null && del.line === baseDeclLine) ||
+          (baseDeclLine == null && isSameSymbolDeclarationLine(del.content, symbolName)))
+      ) {
+        continue
+      }
+      if (wordRegex.test(maskCommentsAndStrings(del.content, file.language))) {
+        rawUsages.push({
+          path: file.path,
+          line: del.line,
+          preview: del.content.trim(),
+          change: 'del',
+        })
+      }
+    }
   }
 
-  return { usages, total }
+  const total = rawUsages.length
+  const grouped = groupUsagesByFile(rawUsages)
+  if (limit === undefined) {
+    return { usages: grouped.flatMap((g) => g.usages), total }
+  }
+  const changed = grouped.flatMap((g) => g.usages.filter(isChangedUsage))
+  if (changed.length >= limit) {
+    return { usages: changed.slice(0, limit), total }
+  }
+  const untouched = grouped.flatMap((g) => g.usages.filter((u) => !isChangedUsage(u)))
+  return { usages: [...changed, ...untouched.slice(0, limit - changed.length)], total }
 }
 
 /**
@@ -1262,8 +1512,9 @@ export function resolveHoverSymbol(
     declaration.path,
     declaration.line,
     allFiles,
-    8,
+    undefined,
     usageSide,
+    declaration.baseLine,
   )
 
   return {
@@ -1690,6 +1941,9 @@ export async function resolveHoverSymbolWithRepoFallback(
     declaration.path,
     declaration.line,
     allFiles,
+    undefined,
+    'head',
+    declaration.baseLine,
   )
 
   return {

@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   ArrowRight,
   ArrowUpRight,
+  ChevronDown,
   ChevronRight,
   ChevronsDown,
   Ellipsis,
@@ -16,6 +17,7 @@ import {
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   DEFAULT_SNIPPET_LINES,
+  groupUsagesByFile,
   hiddenSnippetLines,
   type HoverableSymbols,
   type HoverSymbolInfo,
@@ -25,6 +27,7 @@ import { highlightLinesWithCodeMirror } from '@/services/highlighter'
 import { buildLineTokenParts } from '@/services/inlineDiff'
 import type { GitBlameInfo } from '@/services/native'
 import { computePopoverPosition } from '@/services/popoverPosition'
+import type { DiffSide } from '@/types/pr'
 
 const props = defineProps<{
   info: HoverSymbolInfo | null
@@ -42,7 +45,7 @@ const emit = defineEmits<{
   (e: 'mouseenter'): void
   (e: 'mouseleave'): void
   (e: 'close'): void
-  (e: 'jumpToFile', path: string, line?: number): void
+  (e: 'jumpToFile', path: string, line?: number, side?: DiffSide): void
   /** Show up to `maxLines` lines of the declaration snippet. */
   (e: 'expandSnippet', maxLines: number): void
   /** Pointer entered (usage) or left (null) a "Used in" entry. */
@@ -314,6 +317,38 @@ const hasBeforeAfter = computed(
     Boolean(props.info!.declaration.baseSnippet) &&
     props.info!.declaration.baseSnippet !== props.info!.declaration.headSnippet,
 )
+
+const usageGroups = computed(() => (props.info ? groupUsagesByFile(props.info.usages) : []))
+const changedUsageCount = computed(() =>
+  usageGroups.value.reduce((sum, group) => sum + group.changedCount, 0),
+)
+const collapsedUsageFiles = ref<Set<string>>(new Set())
+
+watch(
+  () => `${props.info?.declaration.path ?? ''}:${props.info?.declaration.name ?? ''}`,
+  () => {
+    collapsedUsageFiles.value = new Set()
+  },
+)
+
+function toggleUsageFileGroup(path: string) {
+  const next = new Set(collapsedUsageFiles.value)
+  if (next.has(path)) {
+    next.delete(path)
+  } else {
+    next.add(path)
+  }
+  collapsedUsageFiles.value = next
+}
+
+function splitFilePath(path: string): { dir: string; name: string } {
+  const slashIdx = path.lastIndexOf('/')
+  if (slashIdx < 0) return { dir: '', name: path }
+  return {
+    dir: path.slice(0, slashIdx + 1),
+    name: path.slice(slashIdx + 1),
+  }
+}
 </script>
 
 <template>
@@ -554,33 +589,144 @@ const hasBeforeAfter = computed(
 
       <!-- Blast Radius / Used By in PR -->
       <div
-        v-if="info && info.usages.length > 0"
+        v-if="info && totalUsageCount > 0"
         class="border-t border-border-muted bg-canvas-subtle px-3 py-2"
       >
-        <div class="mb-1 flex items-center justify-between gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
-          <div class="flex items-center gap-1.5">
-            <Layers class="h-3 w-3 text-plum-text" />
-            <span>Used in {{ totalUsageCount }} PR location{{ totalUsageCount === 1 ? '' : 's' }}</span>
+        <div class="mb-1.5 flex items-center justify-between gap-2 text-[10px]">
+          <div class="flex min-w-0 items-center gap-1.5 font-semibold uppercase tracking-wider text-ink-muted">
+            <Layers class="h-3 w-3 shrink-0 text-plum-text" />
+            <span>
+              Used in {{ totalUsageCount }} PR location{{ totalUsageCount === 1 ? '' : 's' }}
+            </span>
           </div>
-          <span
-            v-if="totalUsageCount > info.usages.length"
-            class="font-normal normal-case tracking-normal text-ink-faint"
-          >
-            showing first {{ info.usages.length }}
-          </span>
+          <div class="flex shrink-0 items-center gap-1.5 font-mono text-[10px]">
+            <span
+              v-if="changedUsageCount > 0"
+              class="rounded bg-ochre-soft px-1.5 py-px font-medium text-ochre-text"
+              title="Usages on added (+) or removed (-) lines in this PR"
+            >
+              {{ changedUsageCount }} changed
+            </span>
+            <span v-if="usageGroups.length > 1" class="text-ink-faint">
+              {{ usageGroups.length }} files
+            </span>
+          </div>
         </div>
-        <div class="max-h-24 space-y-1 overflow-y-auto">
-          <button
-            v-for="(u, uIdx) in info.usages"
-            :key="`${u.path}:${u.line}:${uIdx}`"
-            class="flex w-full items-center justify-between gap-2 rounded-md px-1.5 py-0.5 text-left font-mono text-[10.5px] text-ink-secondary hover:bg-canvas-elevated"
-            @click="emit('jumpToFile', u.path, u.line)"
-            @mouseenter="emit('usageHover', u)"
-            @mouseleave="emit('usageHover', null)"
+        <div class="max-h-48 space-y-1.5 overflow-y-auto pr-0.5">
+          <div
+            v-for="group in usageGroups"
+            :key="group.path"
+            class="overflow-hidden rounded-lg border border-border-muted bg-canvas/70"
           >
-            <span class="shrink-0 text-terra-text">{{ u.path.split('/').pop() }}:{{ u.line }}</span>
-            <span class="truncate text-ink-faint">{{ u.preview }}</span>
-          </button>
+            <button
+              type="button"
+              class="flex w-full items-center justify-between gap-2 bg-canvas-elevated/45 px-2 py-1 text-left transition-colors hover:bg-canvas-elevated"
+              :title="group.path"
+              @click="toggleUsageFileGroup(group.path)"
+            >
+              <div class="flex min-w-0 items-center gap-1 font-mono text-[10.5px]">
+                <ChevronRight
+                  v-if="collapsedUsageFiles.has(group.path)"
+                  class="h-3 w-3 shrink-0 text-ink-faint"
+                />
+                <ChevronDown v-else class="h-3 w-3 shrink-0 text-ink-faint" />
+                <span class="shrink-0 font-semibold text-ink">
+                  {{ splitFilePath(group.path).name }}
+                </span>
+                <span
+                  v-if="splitFilePath(group.path).dir"
+                  class="truncate text-[9.5px] text-ink-faint"
+                >
+                  {{ splitFilePath(group.path).dir }}
+                </span>
+              </div>
+              <div class="flex shrink-0 items-center gap-1 font-mono text-[9.5px]">
+                <span
+                  v-if="group.addedCount > 0"
+                  class="rounded bg-pine-soft px-1 py-px font-semibold text-pine-text"
+                  :title="`${group.addedCount} added line${group.addedCount === 1 ? '' : 's'}`"
+                >
+                  +{{ group.addedCount }}
+                </span>
+                <span
+                  v-if="group.deletedCount > 0"
+                  class="rounded bg-crimson-soft px-1 py-px font-semibold text-crimson-text"
+                  :title="`${group.deletedCount} removed line${group.deletedCount === 1 ? '' : 's'}`"
+                >
+                  -{{ group.deletedCount }}
+                </span>
+                <span
+                  v-if="group.contextCount > 0"
+                  class="rounded bg-canvas-subtle px-1 py-px text-ink-muted"
+                  :title="`${group.contextCount} untouched line${group.contextCount === 1 ? '' : 's'}`"
+                >
+                  {{ group.contextCount }} untouched
+                </span>
+              </div>
+            </button>
+            <div v-if="!collapsedUsageFiles.has(group.path)" class="divide-y divide-border-muted/50">
+              <button
+                v-for="(u, uIdx) in group.usages"
+                :key="`${u.path}:${u.change}:${u.line}:${uIdx}`"
+                type="button"
+                class="flex w-full items-center gap-1.5 border-l-2 px-2 py-0.5 text-left font-mono text-[10.5px] transition-colors"
+                :class="
+                  u.change === 'add'
+                    ? 'border-pine bg-pine-soft/45 text-ink hover:bg-pine-soft/80'
+                    : u.change === 'del'
+                      ? 'border-crimson bg-crimson-soft/45 text-ink hover:bg-crimson-soft/80'
+                      : 'border-transparent text-ink-muted hover:bg-canvas-elevated/70 hover:text-ink-secondary'
+                "
+                @click="emit('jumpToFile', u.path, u.line, u.change === 'del' ? 'LEFT' : 'RIGHT')"
+                @mouseenter="emit('usageHover', u)"
+                @mouseleave="emit('usageHover', null)"
+              >
+                <span
+                  class="inline-flex w-3 shrink-0 justify-center font-semibold"
+                  :class="
+                    u.change === 'add'
+                      ? 'text-pine-text'
+                      : u.change === 'del'
+                        ? 'text-crimson-text'
+                        : 'text-ink-faint'
+                  "
+                  :title="
+                    u.change === 'add'
+                      ? 'Added line (+)'
+                      : u.change === 'del'
+                        ? 'Removed line (-)'
+                        : 'Untouched line'
+                  "
+                >
+                  {{ u.change === 'add' ? '+' : u.change === 'del' ? '-' : '·' }}
+                </span>
+                <span
+                  class="w-9 shrink-0 tabular-nums"
+                  :class="
+                    u.change === 'add'
+                      ? 'font-medium text-pine-text'
+                      : u.change === 'del'
+                        ? 'font-medium text-crimson-text'
+                        : 'text-ink-faint'
+                  "
+                >
+                  L{{ u.line }}
+                </span>
+                <span
+                  class="min-w-0 flex-1 truncate"
+                  :class="
+                    u.change === 'del'
+                      ? 'text-crimson-text/90 line-through decoration-crimson-text/45'
+                      : u.change === 'add'
+                        ? 'text-ink'
+                        : 'text-ink-muted'
+                  "
+                >
+                  {{ u.preview }}
+                </span>
+              </button>
+            </div>
+          </div>
         </div>
       </div>
 
