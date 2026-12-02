@@ -34,6 +34,7 @@ import {
 } from '@lucide/vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import {
+  buildFileLocalScope,
   buildPRSymbolIndex,
   createHoverableSymbols,
   createHoverableSymbolsForDeclaration,
@@ -46,6 +47,7 @@ import {
   pushHoverStack,
   resolveHoverSymbolWithRepoFallback,
   resolveNestedHoverSymbol,
+  type FileLocalScope,
   type HoverableSymbols,
   type HoverSymbolInfo,
   type SymbolUsage,
@@ -522,6 +524,22 @@ const popoverHoverableSymbols = computed<HoverableSymbols | null>(() => {
     side,
   )
 })
+
+const headLocalScope = computed<FileLocalScope>(() =>
+  buildFileLocalScope(
+    props.step.file.headContent,
+    props.step.file.language,
+    props.step.file.path,
+  ),
+)
+
+const baseLocalScope = computed<FileLocalScope>(() =>
+  buildFileLocalScope(
+    props.step.file.baseContent,
+    props.step.file.language,
+    props.step.file.path,
+  ),
+)
 
 
 const segments = computed(() =>
@@ -1064,11 +1082,23 @@ const tokenizedByKey = computed(() => {
 
   const headIndex = hoverableSymbols.value
   const baseIndex = baseHoverableSymbols.value
+  const headScope = headLocalScope.value
+  const baseScope = baseLocalScope.value
 
   allLines.forEach((line, idx) => {
     const spans: HighlightSpan[] = tokenized[idx] ?? [{ text: line.content || ' ', className: '' }]
-    const lineIndex = line.type === 'del' ? baseIndex : headIndex
-    partMap.set(line.key, buildLineTokenParts(spans, lineIndex, line.inlineChanges))
+    const isDel = line.type === 'del'
+    const lineIndex = isDel ? baseIndex : headIndex
+    const lineNum = isDel ? line.oldLineNumber : (line.newLineNumber ?? line.oldLineNumber)
+    const scope = isDel ? baseScope : headScope
+    const lineLookup: HoverableSymbols =
+      lineNum != null && scope.bindings.length > 0
+        ? {
+            has: (name, ctx) =>
+              scope.hasAtLine(name, lineNum, ctx) || lineIndex.has(name, ctx),
+          }
+        : lineIndex
+    partMap.set(line.key, buildLineTokenParts(spans, lineLookup, line.inlineChanges))
   })
 
   return partMap
@@ -1445,6 +1475,15 @@ function handleIdentMouseEnter(
 
   const preferBase = line.type === 'del'
   const hoverSide = preferBase ? 'base' : 'head'
+  const lineNumber = preferBase ? line.oldLineNumber : (line.newLineNumber ?? line.oldLineNumber)
+  const lineCtx =
+    lineNumber != null
+      ? {
+          lineNumber,
+          side: hoverSide as 'base' | 'head',
+          localScope: preferBase ? baseLocalScope.value : headLocalScope.value,
+        }
+      : null
 
   hoverOpenTimer = window.setTimeout(async () => {
     const [info, blame] = await Promise.all([
@@ -1457,6 +1496,7 @@ function handleIdentMouseEnter(
         csharpTypeIndex.value,
         review.pr?.headRefOid ?? '',
         hoverSide,
+        lineCtx,
       ),
       fetchBlameForLine(line),
     ])

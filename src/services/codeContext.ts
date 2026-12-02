@@ -13,6 +13,14 @@ import {
   pickCSharpTypeEntry,
   type CSharpTypeIndex,
 } from './csharpIndex'
+import {
+  buildFileLocalScope,
+  extractClassMethods,
+  findLocalUsagesInScope,
+  type FileLocalScope,
+} from './localSymbols'
+
+export { buildFileLocalScope, type FileLocalScope }
 
 export type SymbolKind =
   | 'interface'
@@ -20,8 +28,12 @@ export type SymbolKind =
   | 'class'
   | 'enum'
   | 'function'
+  | 'method'
   | 'const'
   | 'enumMember'
+  | 'parameter'
+  | 'variable'
+  | 'field'
   | 'component'
   | 'other'
 
@@ -51,6 +63,10 @@ export interface SymbolDeclaration {
   /** Value before the PR, when it differs from `value`'s declaration in the base. */
   baseValue?: string | null
   valueNote?: ConstValueNote | null
+  /** Type annotation for parameters, local variables, and class fields. */
+  typeAnnotation?: string | null
+  /** Enclosing class / function / method label (e.g. `WebhookDispatcher.dispatch`). */
+  scopeLabel?: string | null
   /** Only resolvable from its own file (non-exported / private declarations). */
   fileLocal?: boolean
 }
@@ -91,7 +107,7 @@ export interface HoverSymbolInfo {
 }
 
 const DECL_REGEX =
-  /^\s*(?:export\s+(?:default\s+)?)?(?:declare\s+)?(?:(?:public|internal|private|protected|static|sealed|partial|abstract|readonly|ref|new|async)\s+)*(?:const\s+(?=enum\b))?(record\s+(?:struct|class)|record|interface|type|class|enum|function|const|def|fn|struct)\s+([A-Za-z_$][\w$]*)/
+  /^\s*(?:export\s+(?:default\s+)?)?(?:declare\s+)?(?:(?:pub(?:\([^)]*\))?|public|internal|private|protected|static|sealed|partial|abstract|readonly|ref|new|async|unsafe)\s+)*(?:const\s+(?=enum\b))?(record\s+(?:struct|class)|record|interface|type|class|enum|function|const|def|fn|func|struct)\s+([A-Za-z_$][\w$]*)/
 
 function normalizeKind(raw: string): SymbolKind {
   switch (raw) {
@@ -110,14 +126,22 @@ function normalizeKind(raw: string): SymbolKind {
     case 'function':
     case 'def':
     case 'fn':
-    case 'method':
+    case 'func':
       return 'function'
+    case 'method':
+      return 'method'
     case 'const':
     case 'static':
       return 'const'
     case 'enumMember':
     case 'enum_member':
       return 'enumMember'
+    case 'parameter':
+      return 'parameter'
+    case 'variable':
+      return 'variable'
+    case 'field':
+      return 'field'
     case 'component':
       return 'component'
     default:
@@ -242,6 +266,7 @@ interface ExtractedDeclaration {
   signature: string
   value: string | null
   valueNote: ConstValueNote | null
+  scopeLabel?: string | null
   fileLocal: boolean
 }
 
@@ -311,8 +336,32 @@ function extractDeclarationsFromContent(
     })
   }
 
+  const methodStartLines = new Set<number>()
+  for (const method of extractClassMethods(content, language, path)) {
+    methodStartLines.add(method.startIdx)
+    if (map.has(method.name)) continue
+    const { snippet, totalLines } = sliceDeclaration(
+      lines,
+      method.startIdx,
+      method.endIdx,
+      DEFAULT_SNIPPET_LINES,
+    )
+    map.set(method.name, {
+      line: method.startIdx + 1,
+      kind: 'method',
+      docComment: extractLeadingDocComment(lines, method.startIdx),
+      snippet,
+      totalLines,
+      signature: snippet,
+      value: null,
+      valueNote: null,
+      scopeLabel: method.containerName,
+      fileLocal: method.fileLocal,
+    })
+  }
+
   lines.forEach((line, idx) => {
-    if (constStartLines.has(idx)) return
+    if (constStartLines.has(idx) || methodStartLines.has(idx)) return
     const match = line.match(DECL_REGEX)
     if (!match) return
     const rawKind = match[1]
@@ -479,6 +528,7 @@ export function buildPRSymbolIndex(files: PRFile[]): PRSymbolIndex {
         value: headInfo.value,
         baseValue: baseInfo?.value ?? null,
         valueNote: headInfo.valueNote,
+        scopeLabel: headInfo.scopeLabel ?? null,
         fileLocal: headInfo.fileLocal,
       }
 
@@ -1444,13 +1494,83 @@ function pickBestCandidate(
   return sameFile ?? candidates[0]
 }
 
+export interface HoverLineContext {
+  /** 1-based line number in the file version (`head` or `base`). */
+  lineNumber: number
+  side: 'head' | 'base'
+  localScope?: FileLocalScope | null
+}
+
+/**
+ * Resolves a line-scoped parameter, local variable, or class field in `currentFile`.
+ */
+export function resolveLocalHoverSymbol(
+  identifier: string,
+  currentFile: PRFile,
+  lineCtx: HoverLineContext,
+): HoverSymbolInfo | null {
+  const sourceContent =
+    lineCtx.side === 'base'
+      ? (currentFile.baseContent ?? currentFile.headContent)
+      : (currentFile.headContent ?? currentFile.baseContent)
+  if (!sourceContent) return null
+
+  const scope =
+    lineCtx.localScope ?? buildFileLocalScope(sourceContent, currentFile.language, currentFile.path)
+  const binding = scope.resolveAtLine(identifier, lineCtx.lineNumber)
+  if (!binding) return null
+
+  const declaration: SymbolDeclaration = {
+    name: binding.name,
+    kind: binding.kind,
+    path: currentFile.path,
+    line: binding.line,
+    language: currentFile.language,
+    docComment: null,
+    headSnippet: binding.snippet,
+    baseSnippet: null,
+    headTotalLines: binding.snippet.split('\n').length,
+    isModifiedInPR: false,
+    typeAnnotation: binding.typeAnnotation,
+    scopeLabel: binding.scopeLabel,
+    fileLocal: true,
+  }
+
+  const patchChanges = extractPatchLineChanges(currentFile.patch)
+  const rawUsages = findLocalUsagesInScope(binding, sourceContent, currentFile.path)
+  const usages: SymbolUsage[] = rawUsages.map((u) => ({
+    ...u,
+    change:
+      lineCtx.side === 'base'
+        ? currentFile.status === 'deleted' || patchChanges.deletedLineNumbers.has(u.line)
+          ? 'del'
+          : 'context'
+        : currentFile.status === 'added' || patchChanges.addedLineNumbers.has(u.line)
+          ? 'add'
+          : 'context',
+  }))
+
+  return {
+    declaration,
+    usages,
+    totalUsages: usages.length,
+    isSameFile: true,
+  }
+}
+
 export function resolveHoverSymbol(
   identifier: string,
   currentFile: PRFile,
   allFiles: PRFile[],
   index: PRSymbolIndex,
   side: HoverSide = 'head',
+  lineCtx: HoverLineContext | null = null,
 ): HoverSymbolInfo | null {
+  if (lineCtx) {
+    const localHit = resolveLocalHoverSymbol(identifier, currentFile, lineCtx)
+    if (localHit) return localHit
+  }
+
   const sourceContent =
     side === 'base'
       ? (currentFile.baseContent ?? currentFile.headContent)
@@ -1526,7 +1646,7 @@ export function resolveHoverSymbol(
 }
 
 export interface HoverableSymbols {
-  has(name: string): boolean
+  has(name: string, ctx?: { isMemberAccess?: boolean; qualifier?: string | null }): boolean
 }
 
 export interface HoverableSymbolsOptions {
@@ -1848,8 +1968,9 @@ export async function resolveHoverSymbolWithRepoFallback(
   csharpIndex: CSharpTypeIndex | null = null,
   cacheVersion = '',
   side: HoverSide = 'head',
+  lineCtx: HoverLineContext | null = null,
 ): Promise<HoverSymbolInfo | null> {
-  const fastResult = resolveHoverSymbol(identifier, currentFile, allFiles, index, side)
+  const fastResult = resolveHoverSymbol(identifier, currentFile, allFiles, index, side, lineCtx)
   if (fastResult) return fastResult
 
   if (!repoPath || !isTauriRuntime()) return null
