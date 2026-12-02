@@ -172,6 +172,7 @@ const hoverState = ref<{
   info: HoverSymbolInfo | null
   blame: GitBlameInfo | null
   replacedLines: string[]
+  preferBase: boolean
   x: number
   y: number
 } | null>(null)
@@ -430,18 +431,34 @@ watch(
 const hoverableSymbols = computed<HoverableSymbols>(() => {
   const index = symbolIndex.value
   const currentPath = props.step.file.path
+  const currentContent = props.step.file.headContent ?? props.step.file.baseContent
   if (!review.currentRepoPath || !isTauriRuntime()) {
-    return createHoverableSymbols({ index, currentPath })
+    return createHoverableSymbols({ index, currentPath, currentContent, side: 'head' })
   }
 
-  const content = props.step.file.headContent ?? props.step.file.baseContent
-  const repoNames = new Set(extractImportedSymbolNames(content))
+  const repoNames = new Set(extractImportedSymbolNames(currentContent))
   // C# `using` imports namespaces, so any type declared anywhere in the repo may be in scope.
   const csharpTypes = csharpTypeIndex.value
   if (csharpTypes) {
     for (const name of csharpTypes.keys()) repoNames.add(name)
   }
-  return createHoverableSymbols({ index, currentPath, repoNames })
+  return createHoverableSymbols({ index, currentPath, currentContent, repoNames, side: 'head' })
+})
+
+const baseHoverableSymbols = computed<HoverableSymbols>(() => {
+  const index = symbolIndex.value
+  const currentPath = props.step.file.path
+  const currentContent = props.step.file.baseContent ?? props.step.file.headContent
+  if (!review.currentRepoPath || !isTauriRuntime()) {
+    return createHoverableSymbols({ index, currentPath, currentContent, side: 'base' })
+  }
+
+  const repoNames = new Set(extractImportedSymbolNames(currentContent))
+  const csharpTypes = csharpTypeIndex.value
+  if (csharpTypes) {
+    for (const name of csharpTypes.keys()) repoNames.add(name)
+  }
+  return createHoverableSymbols({ index, currentPath, currentContent, repoNames, side: 'base' })
 })
 
 
@@ -983,11 +1000,13 @@ const tokenizedByKey = computed(() => {
     props.step.file.language,
   )
 
-  const index = hoverableSymbols.value
+  const headIndex = hoverableSymbols.value
+  const baseIndex = baseHoverableSymbols.value
 
   allLines.forEach((line, idx) => {
     const spans: HighlightSpan[] = tokenized[idx] ?? [{ text: line.content || ' ', className: '' }]
-    partMap.set(line.key, buildLineTokenParts(spans, index, line.inlineChanges))
+    const lineIndex = line.type === 'del' ? baseIndex : headIndex
+    partMap.set(line.key, buildLineTokenParts(spans, lineIndex, line.inlineChanges))
   })
 
   return partMap
@@ -1329,6 +1348,7 @@ function handleContextLineMouseEnter(event: MouseEvent, line: DiffLine) {
       info: null,
       blame,
       replacedLines: [],
+      preferBase: false,
       x: anchorX,
       y: rect.bottom,
     }
@@ -1361,6 +1381,9 @@ function handleIdentMouseEnter(
   const replacedLines = getReplacedLinesForAddedLine(hunkLines, lineIdx)
   const reqId = ++hoverRequestSeq
 
+  const preferBase = line.type === 'del'
+  const hoverSide = preferBase ? 'base' : 'head'
+
   hoverOpenTimer = window.setTimeout(async () => {
     const [info, blame] = await Promise.all([
       resolveHoverSymbolWithRepoFallback(
@@ -1371,6 +1394,7 @@ function handleIdentMouseEnter(
         review.currentRepoPath,
         csharpTypeIndex.value,
         review.pr?.headRefOid ?? '',
+        hoverSide,
       ),
       fetchBlameForLine(line),
     ])
@@ -1380,6 +1404,7 @@ function handleIdentMouseEnter(
       info,
       blame,
       replacedLines,
+      preferBase,
       x: rect.left,
       y: rect.bottom,
     }
@@ -3525,6 +3550,7 @@ const splitFilePath = computed(() => {
       :info="hoverState.info"
       :blame="hoverState.blame"
       :replaced-lines="hoverState.replacedLines"
+      :default-show-before="hoverState.preferBase"
       :x="hoverState.x"
       :y="hoverState.y"
       @mouseenter="handlePopoverMouseEnter"

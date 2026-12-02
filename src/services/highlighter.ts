@@ -49,7 +49,8 @@ export const strollHighlightStyle = HighlightStyle.define([
   { tag: [tags.definition(tags.name), tags.separator], color: 'var(--syn-variable)' },
   { tag: [tags.typeName, tags.className, tags.namespace, tags.changed, tags.annotation, tags.modifier, tags.self], color: 'var(--syn-type)' },
   { tag: [tags.number, tags.bool, tags.atom, tags.null], color: 'var(--syn-number)' },
-  { tag: [tags.operator, tags.operatorKeyword, tags.url, tags.escape, tags.regexp, tags.link, tags.special(tags.string)], color: 'var(--syn-operator)' },
+  { tag: [tags.operator, tags.operatorKeyword, tags.url, tags.escape, tags.link], color: 'var(--syn-operator)' },
+  { tag: [tags.regexp, tags.special(tags.string)], color: 'var(--syn-operator)' },
   { tag: [tags.meta, tags.comment, tags.lineComment, tags.blockComment], color: 'var(--syn-comment)', fontStyle: 'italic' },
   { tag: tags.strong, fontWeight: 'bold' },
   { tag: tags.emphasis, fontStyle: 'italic' },
@@ -63,6 +64,29 @@ export const strollHighlightStyle = HighlightStyle.define([
 ])
 
 export const strollSyntaxExtension = syntaxHighlighting(strollHighlightStyle)
+
+const NON_HOVERABLE_SYNTAX_CLASSES = new Set(
+  [
+    strollHighlightStyle.style([tags.comment]),
+    strollHighlightStyle.style([tags.string]),
+    strollHighlightStyle.style([tags.special(tags.string)]),
+    strollHighlightStyle.style([tags.regexp]),
+  ].filter((cls): cls is string => Boolean(cls)),
+)
+
+/**
+ * Returns true if `className` represents a comment, string literal, template string
+ * literal text, or regular expression span where identifier hovers should be suppressed.
+ */
+export function isNonHoverableHighlightClass(className: string): boolean {
+  if (!className) return false
+  for (const cls of className.split(/\s+/)) {
+    if (!cls) continue
+    if (NON_HOVERABLE_SYNTAX_CLASSES.has(cls)) return true
+    if (/comment|string|regexp/i.test(cls)) return true
+  }
+  return false
+}
 
 let syntaxStylesMounted = false
 

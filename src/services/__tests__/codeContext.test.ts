@@ -3,12 +3,16 @@ import { MOCK_PR } from '@/data/mockPR'
 import {
   buildPRSymbolIndex,
   clearRepoSymbolCache,
+  createHoverableSymbols,
   DEFAULT_SNIPPET_LINES,
+  expandDeclarationSnippets,
   extractImportedSymbolNames,
   findImportBindingForSymbol,
   findImportSpecifierForSymbol,
+  findUsagesInPR,
   getEnclosingScope,
   getReplacedLinesForAddedLine,
+  maskCommentsAndStrings,
   resolveHoverSymbol,
   resolveHoverSymbolWithRepoFallback,
 } from '@/services/codeContext'
@@ -346,5 +350,265 @@ describe('resolveHoverSymbolWithRepoFallback caching', () => {
       await resolveHoverSymbolWithRepoFallback('MissingSym', file, [file], index, '/repo', null, 'sha-1'),
     ).toBeNull()
     expect(resolveSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it('disambiguates duplicate symbol names across PR files using import specifiers', () => {
+    const authConfig: PRFile = {
+      path: 'src/auth/config.ts',
+      status: 'added',
+      additions: 3,
+      deletions: 0,
+      patch: '',
+      baseContent: null,
+      headContent: 'export interface Config {\n  tokenTtl: number\n}',
+      language: 'typescript',
+    }
+    const dbConfig: PRFile = {
+      path: 'src/db/config.ts',
+      status: 'added',
+      additions: 3,
+      deletions: 0,
+      patch: '',
+      baseContent: null,
+      headContent: 'export interface Config {\n  poolSize: number\n}',
+      language: 'typescript',
+    }
+    const dbConsumer: PRFile = {
+      path: 'src/db/client.ts',
+      status: 'added',
+      additions: 3,
+      deletions: 0,
+      patch: '',
+      baseContent: null,
+      headContent: `import type { Config } from './config'\nexport function connect(cfg: Config) { return cfg.poolSize }`,
+      language: 'typescript',
+    }
+    const aliasConsumer: PRFile = {
+      path: 'src/app/bootstrap.ts',
+      status: 'added',
+      additions: 3,
+      deletions: 0,
+      patch: '',
+      baseContent: null,
+      headContent: `import type { Config } from '@/db/config'\nexport function init(cfg: Config) { return cfg.poolSize }`,
+      language: 'typescript',
+    }
+
+    const files = [authConfig, dbConfig, dbConsumer, aliasConsumer]
+    const index = buildPRSymbolIndex(files)
+
+    // Even though authConfig is first in `files`, both consumers import from db/config.
+    const relHit = resolveHoverSymbol('Config', dbConsumer, files, index)
+    expect(relHit?.declaration.path).toBe('src/db/config.ts')
+    expect(relHit?.declaration.headSnippet).toContain('poolSize')
+
+    const atHit = resolveHoverSymbol('Config', aliasConsumer, files, index)
+    expect(atHit?.declaration.path).toBe('src/db/config.ts')
+  })
+
+  it('resolves aliased imports against PRSymbolIndex and marks aliases hoverable', () => {
+    const authConfig: PRFile = {
+      path: 'src/auth/config.ts',
+      status: 'added',
+      additions: 3,
+      deletions: 0,
+      patch: '',
+      baseContent: null,
+      headContent: 'export interface Config {\n  tokenTtl: number\n}',
+      language: 'typescript',
+    }
+    const dbConfig: PRFile = {
+      path: 'src/db/config.ts',
+      status: 'added',
+      additions: 3,
+      deletions: 0,
+      patch: '',
+      baseContent: null,
+      headContent: 'export interface Config {\n  poolSize: number\n}',
+      language: 'typescript',
+    }
+    const consumer: PRFile = {
+      path: 'src/app/main.ts',
+      status: 'added',
+      additions: 4,
+      deletions: 0,
+      patch: '',
+      baseContent: null,
+      headContent: [
+        `import { Config as AuthConfig } from '@/auth/config'`,
+        `import { type Config as DbConfig } from '@/db/config'`,
+        `export function boot(a: AuthConfig, d: DbConfig) { return [a, d] }`,
+      ].join('\n'),
+      language: 'typescript',
+    }
+
+    const files = [authConfig, dbConfig, consumer]
+    const index = buildPRSymbolIndex(files)
+
+    const hoverable = createHoverableSymbols({
+      index,
+      currentPath: consumer.path,
+      currentContent: consumer.headContent,
+    })
+    expect(hoverable.has('AuthConfig')).toBe(true)
+    expect(hoverable.has('DbConfig')).toBe(true)
+
+    const authHit = resolveHoverSymbol('AuthConfig', consumer, files, index)
+    expect(authHit?.declaration.name).toBe('Config')
+    expect(authHit?.declaration.path).toBe('src/auth/config.ts')
+
+    const dbHit = resolveHoverSymbol('DbConfig', consumer, files, index)
+    expect(dbHit?.declaration.name).toBe('Config')
+    expect(dbHit?.declaration.path).toBe('src/db/config.ts')
+
+    // Python and Rust aliased imports also resolve bindings cleanly
+    expect(findImportBindingForSymbol('from app.db import Config as DbCfg', 'DbCfg')).toEqual({
+      specifier: 'app.db',
+      importedName: 'Config',
+    })
+    expect(findImportBindingForSymbol('use crate::db::Config as DbCfg;', 'DbCfg')).toEqual({
+      specifier: 'crate::db',
+      importedName: 'Config',
+    })
+  })
+
+  it('indexes removed/renamed symbols for base (-) lines and keeps them hidden on head (+) lines', () => {
+    const typesFile: PRFile = {
+      path: 'src/types.ts',
+      status: 'modified',
+      additions: 3,
+      deletions: 3,
+      patch: '',
+      baseContent: [
+        'export interface LegacyPayload {',
+        '  oldField: string',
+        '}',
+        'export interface Shared {',
+        '  v: 1',
+        '}',
+      ].join('\n'),
+      headContent: [
+        'export interface ModernPayload {',
+        '  newField: string',
+        '}',
+        'export interface Shared {',
+        '  v: 2',
+        '}',
+      ].join('\n'),
+      language: 'typescript',
+    }
+    const consumer: PRFile = {
+      path: 'src/consumer.ts',
+      status: 'modified',
+      additions: 2,
+      deletions: 2,
+      patch: '',
+      baseContent: `import { LegacyPayload, Shared } from './types'\nfunction handle(p: LegacyPayload, s: Shared) {}`,
+      headContent: `import { ModernPayload, Shared } from './types'\nfunction handle(p: ModernPayload, s: Shared) {}`,
+      language: 'typescript',
+    }
+
+    const files = [typesFile, consumer]
+    const index = buildPRSymbolIndex(files)
+
+    // Removed symbol is NOT hoverable/resolvable on head (+) lines
+    const headHoverable = createHoverableSymbols({
+      index,
+      currentPath: consumer.path,
+      currentContent: consumer.headContent,
+      side: 'head',
+    })
+    expect(headHoverable.has('LegacyPayload')).toBe(false)
+    expect(headHoverable.has('ModernPayload')).toBe(true)
+    expect(resolveHoverSymbol('LegacyPayload', consumer, files, index, 'head')).toBeNull()
+
+    // Removed symbol IS hoverable/resolvable on base (-) lines
+    const baseHoverable = createHoverableSymbols({
+      index,
+      currentPath: consumer.path,
+      currentContent: consumer.baseContent,
+      side: 'base',
+    })
+    expect(baseHoverable.has('LegacyPayload')).toBe(true)
+
+    const removedHit = resolveHoverSymbol('LegacyPayload', consumer, files, index, 'base')
+    expect(removedHit).not.toBeNull()
+    expect(removedHit?.declaration.isRemovedInPR).toBe(true)
+    expect(removedHit?.declaration.baseSnippet).toContain('oldField: string')
+    expect(removedHit?.declaration.headSnippet).toBe('')
+    expect(removedHit?.usages.map((u) => u.path)).toContain('src/consumer.ts')
+
+    // Base snippet expansion works for removed declarations
+    const expanded = expandDeclarationSnippets(removedHit!.declaration, 50, files)
+    expect(expanded.baseSnippet).toContain('oldField: string')
+  })
+
+  it('reports exact total usages beyond the display cap and excludes comments and strings', () => {
+    const declFile: PRFile = {
+      path: 'src/config.ts',
+      status: 'added',
+      additions: 1,
+      deletions: 0,
+      patch: '',
+      baseContent: null,
+      headContent: 'export const Config = { retries: 3 }',
+      language: 'typescript',
+    }
+
+    const usageLines: string[] = [
+      `import { Config } from './config'`,
+      `// Config mentioned in a line comment should not count`,
+      `/*`,
+      ` * Config inside a block comment should not count`,
+      ` */`,
+      `const label = "Config inside double-quoted string"`,
+      `const single = 'Config inside single-quoted string'`,
+      'const tpl = `Config inside template text ${Config.retries}`',
+      `const inlineComment = "Config" // Config`,
+    ]
+    // Add 12 real code usages (plus import + template interpolation = 14 real usages total)
+    for (let i = 0; i < 12; i++) {
+      usageLines.push(`const v${i} = Config.retries + ${i}`)
+    }
+
+    const consumerFile: PRFile = {
+      path: 'src/usage.ts',
+      status: 'added',
+      additions: usageLines.length,
+      deletions: 0,
+      patch: '',
+      baseContent: null,
+      headContent: usageLines.join('\n'),
+      language: 'typescript',
+    }
+
+    const files = [declFile, consumerFile]
+    const result = findUsagesInPR('Config', declFile.path, 1, files, 8)
+    expect(result.usages).toHaveLength(8)
+    expect(result.total).toBe(14)
+    expect(result.usages.every((u) => !u.preview.startsWith('//'))).toBe(true)
+    expect(result.usages.every((u) => !u.preview.includes('double-quoted'))).toBe(true)
+    expect(result.usages.some((u) => u.preview.includes('${Config.retries}'))).toBe(true)
+
+    const index = buildPRSymbolIndex(files)
+    const hover = resolveHoverSymbol('Config', consumerFile, files, index)
+    expect(hover?.usages).toHaveLength(8)
+    expect(hover?.totalUsages).toBe(14)
+
+    // Verify maskCommentsAndStrings handles Python comments/f-strings and Rust lifetimes
+    const pyMasked = maskCommentsAndStrings(
+      ['# Config', 's = "Config"', 'f = f"Config {Config}"'].join('\n'),
+      'python',
+    )
+    expect(pyMasked.split('\n')[0]).not.toContain('Config')
+    expect(pyMasked.split('\n')[1]).not.toContain('Config')
+    expect(pyMasked.split('\n')[2]).toContain('Config')
+
+    const rsMasked = maskCommentsAndStrings(
+      `fn foo<'a>(c: &'a Config) -> &'static str { "Config" }`,
+      'rust',
+    )
+    expect(rsMasked).toContain('Config')
+    expect(rsMasked.match(/Config/g)).toHaveLength(1)
   })
 })
