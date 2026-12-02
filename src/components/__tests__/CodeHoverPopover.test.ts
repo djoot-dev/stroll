@@ -388,4 +388,63 @@ describe('CodeHoverPopover', () => {
 
     app.unmount()
   })
+
+  it('renders cleaned doc comments with stripped delimiters and highlighted @param/@returns tags', async () => {
+    const { body, root, createApp } = createMockHost()
+
+    const app = createApp(ClientCodeHoverPopover, {
+      info: makeInfo({
+        docComment: `/**
+ * Consumes a token from the rate limiter.
+ * @param endpoint - Target webhook endpoint
+ * @returns True when a token was available
+ */`,
+      }),
+      blame: null,
+      replacedLines: [],
+      x: 100,
+      y: 100,
+    })
+    app.provide(ssrContextKey, { modules: new Set() })
+    app.mount(root)
+    await nextTick()
+
+    const docBlock = findAll(body, (n) => n.props['data-testid'] === 'hover-doc-comment')
+    expect(docBlock).toHaveLength(1)
+    expect(textOf(docBlock[0]!)).not.toContain('/**')
+    expect(textOf(docBlock[0]!)).not.toContain('*/')
+
+    const summary = findAll(body, (n) => n.props['data-testid'] === 'hover-doc-summary')
+    expect(summary).toHaveLength(1)
+    expect(textOf(summary[0]!).trim()).toBe('Consumes a token from the rate limiter.')
+
+    const tags = findAll(body, (n) => n.props['data-testid'] === 'hover-doc-tag')
+    expect(tags).toHaveLength(2)
+
+    const kinds = findAll(body, (n) => n.props['data-testid'] === 'hover-doc-tag-kind')
+    expect(kinds.map((k) => textOf(k).trim())).toEqual(['@param', '@returns'])
+
+    const names = findAll(body, (n) => n.props['data-testid'] === 'hover-doc-tag-name')
+    expect(names.map((n) => textOf(n).trim())).toEqual(['endpoint'])
+
+    app.unmount()
+  })
+
+  it('omits the doc comment section when a raw docComment has no visible content', async () => {
+    const { body, root, createApp } = createMockHost()
+
+    const app = createApp(ClientCodeHoverPopover, {
+      info: makeInfo({ docComment: '/**   */' }),
+      blame: null,
+      replacedLines: [],
+      x: 100,
+      y: 100,
+    })
+    app.provide(ssrContextKey, { modules: new Set() })
+    app.mount(root)
+    await nextTick()
+
+    expect(findAll(body, (n) => n.props['data-testid'] === 'hover-doc-comment')).toHaveLength(0)
+    app.unmount()
+  })
 })
