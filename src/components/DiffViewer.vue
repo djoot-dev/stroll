@@ -180,9 +180,16 @@ function toggleGap(gapId: string) {
   expandedGaps.value = next
 }
 
+const isSingleSidedFile = computed(
+  () => props.step.file.status === 'added' || props.step.file.status === 'deleted',
+)
+const useSplitView = computed(
+  () => settings.diffViewMode === 'split' && !isSingleSidedFile.value,
+)
+
 const splitRowsBySegmentId = computed(() => {
   const map = new Map<string, SplitDiffRow[]>()
-  if (settings.diffViewMode !== 'split') return map
+  if (!useSplitView.value) return map
   for (const seg of segments.value) {
     map.set(seg.id, buildSplitDiffRows(seg.lines))
   }
@@ -274,7 +281,7 @@ function handleSplitTrackScroll(side: 'left' | 'right') {
 }
 
 function handleSplitCellWheel(event: WheelEvent, side: 'left' | 'right') {
-  if (settings.diffViewMode !== 'split' || settings.wrapLines) return
+  if (!useSplitView.value || settings.wrapLines) return
   const dx =
     event.shiftKey && Math.abs(event.deltaY) > Math.abs(event.deltaX)
       ? event.deltaY
@@ -296,7 +303,7 @@ function handleSplitCellWheel(event: WheelEvent, side: 'left' | 'right') {
 }
 
 function measureSplitOverflow() {
-  if (settings.diffViewMode !== 'split' || settings.wrapLines || !diffSurfaceRef.value) {
+  if (!useSplitView.value || settings.wrapLines || !diffSurfaceRef.value) {
     splitScrollWidth.value = { left: 0, right: 0 }
     splitScrollLeft.value = { left: 0, right: 0 }
     return
@@ -590,7 +597,9 @@ const commentPulloutOpen = ref(false)
 const isPulloutOverlay = ref(true)
 const pulloutTop = ref(0)
 const pulloutHeight = ref(0)
+const pulloutHostExists = ref(false)
 const PULLOUT_WIDTH_PX = 320
+const MIN_DOCKED_MAIN_WIDTH_PX = 760
 let pulloutResizeObserver: ResizeObserver | null = null
 
 function updatePulloutLayout() {
@@ -602,8 +611,9 @@ function updatePulloutLayout() {
     const mainRect = mainEl.getBoundingClientRect()
     pulloutTop.value = mainRect.top
     pulloutHeight.value = mainRect.height
-    const rightMargin = mainRect.right - viewerRect.right
-    isPulloutOverlay.value = rightMargin < PULLOUT_WIDTH_PX + 12
+    const availableWidth =
+      mainRect.width + (commentPulloutOpen.value && !isPulloutOverlay.value ? PULLOUT_WIDTH_PX : 0)
+    isPulloutOverlay.value = availableWidth < MIN_DOCKED_MAIN_WIDTH_PX
   } else {
     pulloutTop.value = 0
     pulloutHeight.value = 0
@@ -791,7 +801,7 @@ watch(
 
 watch(
   [
-    () => settings.diffViewMode,
+    useSplitView,
     () => settings.wrapLines,
     () => settings.codeFontSize,
     () => settings.tabSize,
@@ -813,6 +823,10 @@ watch(
 )
 
 onMounted(() => {
+  void nextTick(() => {
+    pulloutHostExists.value =
+      typeof document !== 'undefined' && Boolean(document.getElementById('comment-pullout-host'))
+  })
   if (typeof ResizeObserver !== 'undefined' && diffSurfaceRef.value) {
     splitResizeObserver = new ResizeObserver(() => {
       measureSplitOverflow()
@@ -859,6 +873,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  pulloutHostExists.value = false
   if (flashPreviewTimer) clearTimeout(flashPreviewTimer)
   if (flashLineTimer) clearTimeout(flashLineTimer)
   splitResizeObserver?.disconnect()
@@ -1253,7 +1268,7 @@ onBeforeUnmount(() => {
             ref="unifiedScrollRef"
             class="@container font-mono leading-[1.55]"
             :class="[
-              settings.wrapLines || settings.diffViewMode === 'split'
+              settings.wrapLines || useSplitView
                 ? 'overflow-x-clip'
                 : 'overflow-x-auto',
               { 'select-none': isDraggingSelection },
@@ -1261,13 +1276,14 @@ onBeforeUnmount(() => {
             :style="{ fontSize: `${settings.codeFontSize}px`, tabSize: settings.tabSize }"
             @scroll.passive="dismissPopoverOnScroll"
           >
-            <div :class="settings.diffViewMode === 'split' || settings.wrapLines ? 'w-full' : 'w-max min-w-full'">
+            <div :class="useSplitView || settings.wrapLines ? 'w-full' : 'w-max min-w-full'">
               <DiffSegmentBlock
                 v-for="seg in segments"
                 :key="seg.id"
                 :segment="seg"
                 :expanded="expandedGaps.has(seg.id)"
                 :can-preview-markdown="canPreviewMarkdown"
+                :use-split-view="useSplitView"
                 :split-rows="splitRowsBySegmentId.get(seg.id) ?? []"
                 :selected-keys="selectedRange.keys"
                 :selection-row-class="selectionRowClass"
@@ -1314,7 +1330,7 @@ onBeforeUnmount(() => {
 
             <div
               v-if="
-                settings.diffViewMode === 'split' &&
+                useSplitView &&
                 !settings.wrapLines &&
                 (splitScrollWidth.left > 0 || splitScrollWidth.right > 0)
               "
@@ -1379,18 +1395,20 @@ onBeforeUnmount(() => {
     />
 
     <!-- Right-side File Comments Pullout -->
-    <DiffCommentPullout
-      :open="commentPulloutOpen"
-      :file-path="step.file.path"
-      :threads="allFileThreadsForPullout"
-      :drafts="allFileDraftsForPullout"
-      :is-line-reachable="isLineReachable"
-      :is-overlay="isPulloutOverlay"
-      :panel-top="pulloutTop"
-      :panel-height="pulloutHeight"
-      @close="commentPulloutOpen = false"
-      @jump-to-line="(line, side) => scrollToSourceLine(line, side)"
-      @jump-to-file-comments="jumpToFileCommentsSection"
-    />
+    <Teleport to="#comment-pullout-host" :disabled="!pulloutHostExists">
+      <DiffCommentPullout
+        :open="commentPulloutOpen"
+        :file-path="step.file.path"
+        :threads="allFileThreadsForPullout"
+        :drafts="allFileDraftsForPullout"
+        :is-line-reachable="isLineReachable"
+        :is-overlay="isPulloutOverlay"
+        :panel-top="pulloutTop"
+        :panel-height="pulloutHeight"
+        @close="commentPulloutOpen = false"
+        @jump-to-line="(line, side) => scrollToSourceLine(line, side)"
+        @jump-to-file-comments="jumpToFileCommentsSection"
+      />
+    </Teleport>
   </div>
 </template>

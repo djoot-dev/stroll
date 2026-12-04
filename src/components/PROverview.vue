@@ -856,40 +856,40 @@ async function handleRerequestReviewer(reviewer: ReviewerSummary) {
 
     <!-- Header & Status Strip -->
     <section class="stroll-card @container rounded-2xl border border-border bg-canvas-subtle p-5">
+      <!-- Status Badges Row -->
+      <div class="mb-2.5 flex flex-wrap items-center gap-1.5">
+        <span
+          class="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-2 py-0.5 text-xs font-semibold"
+          :class="stateBadge.class"
+        >
+          <component :is="stateBadge.icon" class="h-3.5 w-3.5" />
+          {{ stateBadge.label }}
+        </span>
+
+        <span class="min-w-0 truncate font-mono text-xs text-ink-muted" :title="`${pr.owner}/${pr.repo}#${pr.number}`">
+          {{ pr.owner }}/{{ pr.repo }}#{{ pr.number }}
+        </span>
+
+        <span
+          v-if="reviewDecisionBadge"
+          class="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-medium"
+          :class="reviewDecisionBadge.class"
+        >
+          <component :is="reviewDecisionBadge.icon" class="h-3 w-3" />
+          {{ reviewDecisionBadge.label }}
+        </span>
+
+        <span
+          class="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-medium"
+          :class="mergeableBadge.class"
+        >
+          <AlertTriangle v-if="pr.mergeable === 'CONFLICTING'" class="h-3 w-3" />
+          {{ mergeableBadge.label }}
+        </span>
+      </div>
+
       <div class="flex flex-col gap-4 @[680px]:flex-row @[680px]:items-start @[680px]:justify-between">
         <div class="min-w-0 flex-1 space-y-2.5">
-          <!-- Status Badges Row -->
-          <div class="flex flex-wrap items-center gap-2">
-            <span
-              class="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-semibold"
-              :class="stateBadge.class"
-            >
-              <component :is="stateBadge.icon" class="h-3.5 w-3.5" />
-              {{ stateBadge.label }}
-            </span>
-
-            <span class="font-mono text-xs text-ink-muted">
-              {{ pr.owner }}/{{ pr.repo }}#{{ pr.number }}
-            </span>
-
-            <span
-              v-if="reviewDecisionBadge"
-              class="inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-medium"
-              :class="reviewDecisionBadge.class"
-            >
-              <component :is="reviewDecisionBadge.icon" class="h-3 w-3" />
-              {{ reviewDecisionBadge.label }}
-            </span>
-
-            <span
-              class="inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-medium"
-              :class="mergeableBadge.class"
-            >
-              <AlertTriangle v-if="pr.mergeable === 'CONFLICTING'" class="h-3 w-3" />
-              {{ mergeableBadge.label }}
-            </span>
-          </div>
-
           <!-- PR Title -->
           <form
             v-if="isEditingTitle"
@@ -1230,43 +1230,45 @@ async function handleRerequestReviewer(reviewer: ReviewerSummary) {
           {{ review.prStack.rootBaseRef }}
         </span>
         <template v-for="node in review.prStack.flatChain" :key="node.number">
-          <ArrowRight class="h-3 w-3 shrink-0 rotate-180 text-ink-faint" />
-          <button
-            type="button"
-            :disabled="node.isCurrent || review.isLoadingPR"
-            :aria-busy="isOpeningStackNode(node)"
-            :title="node.isCurrent ? 'Current PR' : `Open #${node.number}: ${node.title}`"
-            class="inline-flex max-w-64 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-left text-[11px] transition-colors"
-            :class="
-              node.isCurrent
-                ? 'border-terra-border bg-terra-soft font-semibold text-terra-text'
-                : review.isLoadingPR
-                  ? 'cursor-not-allowed border-border bg-canvas text-ink-secondary opacity-60'
-                  : 'border-border bg-canvas text-ink-secondary hover:border-terra-border hover:text-ink'
-            "
-            @click="review.openStackPR(node)"
-          >
-            <Loader2
-              v-if="isOpeningStackNode(node)"
-              class="h-3 w-3 shrink-0 animate-spin text-terra"
-            />
-            <span
-              v-else
-              class="h-1.5 w-1.5 shrink-0 rounded-full"
+          <span class="inline-flex max-w-full items-center gap-1.5">
+            <ArrowRight class="h-3 w-3 shrink-0 rotate-180 text-ink-faint" />
+            <button
+              type="button"
+              :disabled="node.isCurrent || review.isLoadingPR"
+              :aria-busy="isOpeningStackNode(node)"
+              :title="node.isCurrent ? 'Current PR' : `Open #${node.number}: ${node.title}`"
+              class="inline-flex max-w-64 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-left text-[11px] transition-colors"
               :class="
-                node.ciState === 'SUCCESS'
-                  ? 'bg-pine'
-                  : node.ciState === 'FAILURE' || node.ciState === 'ERROR'
-                    ? 'bg-crimson'
-                    : node.ciState === 'PENDING'
-                      ? 'bg-ochre'
-                      : 'bg-ink-faint'
+                node.isCurrent
+                  ? 'border-terra-border bg-terra-soft font-semibold text-terra-text'
+                  : review.isLoadingPR
+                    ? 'cursor-not-allowed border-border bg-canvas text-ink-secondary opacity-60'
+                    : 'border-border bg-canvas text-ink-secondary hover:border-terra-border hover:text-ink'
               "
-            />
-            <span class="shrink-0 font-mono">#{{ node.number }}</span>
-            <span class="truncate">{{ node.title }}</span>
-            <span v-if="node.isCurrent" class="shrink-0 text-[9.5px] uppercase tracking-wide opacity-80">(this)</span>
-          </button>
+              @click="review.openStackPR(node)"
+            >
+              <Loader2
+                v-if="isOpeningStackNode(node)"
+                class="h-3 w-3 shrink-0 animate-spin text-terra"
+              />
+              <span
+                v-else
+                class="h-1.5 w-1.5 shrink-0 rounded-full"
+                :class="
+                  node.ciState === 'SUCCESS'
+                    ? 'bg-pine'
+                    : node.ciState === 'FAILURE' || node.ciState === 'ERROR'
+                      ? 'bg-crimson'
+                      : node.ciState === 'PENDING'
+                        ? 'bg-ochre'
+                        : 'bg-ink-faint'
+                "
+              />
+              <span class="shrink-0 font-mono">#{{ node.number }}</span>
+              <span class="truncate">{{ node.title }}</span>
+              <span v-if="node.isCurrent" class="shrink-0 text-[9.5px] uppercase tracking-wide opacity-80">(this)</span>
+            </button>
+          </span>
         </template>
       </div>
       <div

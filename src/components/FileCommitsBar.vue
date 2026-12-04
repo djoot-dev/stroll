@@ -58,12 +58,12 @@ function filterToCommit(oid: string): void {
 <template>
   <div class="space-y-2.5">
     <div class="flex flex-wrap items-center justify-between gap-2.5">
-      <div class="min-w-0 flex-1 text-[11px]">
-        <div v-if="latest" class="flex items-center gap-2">
+      <div class="min-w-0 flex-1 basis-72 text-[11px]">
+        <div v-if="latest" class="flex min-w-0 items-center gap-2">
           <button
             type="button"
             :aria-expanded="expanded"
-            class="group flex min-w-0 flex-1 items-center gap-1.5 rounded-md text-left text-ink-muted transition-colors hover:text-ink"
+            class="group flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden rounded-md text-left text-ink-muted transition-colors hover:text-ink"
             :title="expanded ? 'Hide commits for this file' : 'Show commits that touched this file'"
             @click="expanded = !expanded"
           >
@@ -72,7 +72,7 @@ function filterToCommit(oid: string): void {
             <code class="shrink-0 rounded bg-canvas-elevated px-1 py-px font-mono text-[10.5px] text-terra-text">
               {{ latest.shortOid }}
             </code>
-            <span class="truncate font-medium text-ink-secondary group-hover:text-ink">
+            <span class="min-w-0 truncate font-medium text-ink-secondary group-hover:text-ink">
               {{ latest.messageHeadline }}
             </span>
             <span class="hidden shrink-0 text-ink-faint sm:inline">

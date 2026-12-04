@@ -15,6 +15,7 @@ defineProps<{
   segment: DiffSegment
   expanded: boolean
   canPreviewMarkdown: boolean
+  useSplitView: boolean
   splitRows: SplitDiffRow[]
   selectedKeys: Set<string>
   selectionRowClass: (key: string) => string
@@ -94,7 +95,7 @@ const settings = useSettingsStore()
       </div>
 
       <DiffSplitPane
-        v-if="settings.diffViewMode === 'split'"
+        v-if="useSplitView"
         :rows="splitRows"
         :segment-lines="segment.lines"
         :is-gap="true"
@@ -230,7 +231,7 @@ const settings = useSettingsStore()
     </div>
 
     <DiffSplitPane
-      v-if="settings.diffViewMode === 'split'"
+      v-if="useSplitView"
       :rows="splitRows"
       :segment-lines="segment.lines"
       :is-gap="false"
