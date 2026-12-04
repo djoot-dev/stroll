@@ -237,6 +237,138 @@ describe('useDiffSearch', () => {
 
     scope.stop()
   })
+
+  it('does not snap back to initial scrollTop on cancel after user scrolls', async () => {
+    const search = useSearchStore()
+    const listeners = new Map<string, Set<EventListener>>()
+    const scrollTo = vi.fn()
+    const scroller = {
+      scrollTop: 120,
+      scrollHeight: 2000,
+      clientHeight: 600,
+      parentElement: null,
+      scrollTo,
+      scrollBy: vi.fn(),
+      getBoundingClientRect: () => ({ top: 0, bottom: 600 }),
+      addEventListener: (type: string, fn: EventListener) => {
+        if (!listeners.has(type)) listeners.set(type, new Set())
+        listeners.get(type)!.add(fn)
+      },
+      removeEventListener: (type: string, fn: EventListener) => {
+        listeners.get(type)?.delete(fn)
+      },
+    } as unknown as HTMLElement
+
+    const diffSurface = {
+      parentElement: scroller,
+      querySelectorAll: () => [],
+      querySelector: () => null,
+    } as unknown as HTMLElement
+
+    vi.stubGlobal('getComputedStyle', () => ({ overflowY: 'auto' }))
+    vi.stubGlobal('document', {
+      scrollingElement: null,
+      documentElement: null,
+      querySelector: () => null,
+    })
+
+    const scope = effectScope()
+    scope.run(() =>
+      useDiffSearch({
+        filePath: () => 'src/example.ts',
+        segments: ref([]),
+        expandedGaps: ref(new Set<string>()),
+        isGeneratedExpanded: ref(false),
+        isCollapsedGenerated: ref(false),
+        showMarkdownPreview: ref(false),
+        isSvgFile: ref(false),
+        showSvgSource: ref(false),
+        diffSurfaceRef: ref(diffSurface),
+        unifiedScrollRef: ref(null),
+        wrapLines: () => false,
+      }),
+    )
+
+    search.openSearch('file')
+    await nextTick()
+
+    // Simulate user scrolling while search bar is open
+    scroller.scrollTop = 480
+    for (const fn of listeners.get('scroll') ?? []) fn(new Event('scroll'))
+
+    search.close('cancel')
+    await nextTick()
+    await nextTick()
+
+    expect(scrollTo).not.toHaveBeenCalled()
+
+    scope.stop()
+    vi.unstubAllGlobals()
+  })
+
+  it('restores initial scrollTop on cancel when user has not manually scrolled', async () => {
+    const search = useSearchStore()
+    const listeners = new Map<string, Set<EventListener>>()
+    const scrollTo = vi.fn()
+    const scroller = {
+      scrollTop: 120,
+      scrollHeight: 2000,
+      clientHeight: 600,
+      parentElement: null,
+      scrollTo,
+      scrollBy: vi.fn(),
+      getBoundingClientRect: () => ({ top: 0, bottom: 600 }),
+      addEventListener: (type: string, fn: EventListener) => {
+        if (!listeners.has(type)) listeners.set(type, new Set())
+        listeners.get(type)!.add(fn)
+      },
+      removeEventListener: (type: string, fn: EventListener) => {
+        listeners.get(type)?.delete(fn)
+      },
+    } as unknown as HTMLElement
+
+    const diffSurface = {
+      parentElement: scroller,
+      querySelectorAll: () => [],
+      querySelector: () => null,
+    } as unknown as HTMLElement
+
+    vi.stubGlobal('getComputedStyle', () => ({ overflowY: 'auto' }))
+    vi.stubGlobal('document', {
+      scrollingElement: null,
+      documentElement: null,
+      querySelector: () => null,
+    })
+
+    const scope = effectScope()
+    scope.run(() =>
+      useDiffSearch({
+        filePath: () => 'src/example.ts',
+        segments: ref([]),
+        expandedGaps: ref(new Set<string>()),
+        isGeneratedExpanded: ref(false),
+        isCollapsedGenerated: ref(false),
+        showMarkdownPreview: ref(false),
+        isSvgFile: ref(false),
+        showSvgSource: ref(false),
+        diffSurfaceRef: ref(diffSurface),
+        unifiedScrollRef: ref(null),
+        wrapLines: () => false,
+      }),
+    )
+
+    search.openSearch('file')
+    await nextTick()
+
+    search.close('cancel')
+    await nextTick()
+    await nextTick()
+
+    expect(scrollTo).toHaveBeenCalledWith({ top: 120 })
+
+    scope.stop()
+    vi.unstubAllGlobals()
+  })
 })
 
 describe('useCodeHover', () => {
