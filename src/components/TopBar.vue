@@ -244,9 +244,9 @@ function handleRefreshPR() {
         <button
           type="button"
           class="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-border bg-canvas text-ink-muted transition-colors hover:border-terra-border hover:bg-canvas-elevated hover:text-ink"
-          aria-label="Open another pull request"
-          title="Open another pull request"
-          @click="review.toggleInboxPeek(true)"
+          aria-label="Load pull request"
+          title="Load pull request…"
+          @click="review.showLoaderModal = true"
         >
           <Plus class="h-3.5 w-3.5" />
         </button>
@@ -320,8 +320,8 @@ function handleRefreshPR() {
         <button
           class="shrink-0 rounded-lg border border-border bg-canvas px-2 py-1 text-xs text-ink-secondary transition-colors hover:bg-canvas-elevated disabled:opacity-40"
           :disabled="review.activeView === 'step' && review.currentStepIndex >= review.tourSteps.length - 1"
-          :aria-label="review.activeView === 'overview' ? 'Enter Guided Tour' : 'Next step'"
-          :title="review.activeView === 'overview' ? 'Enter Guided Tour (L or →)' : 'Next step (L or →)'"
+          :aria-label="review.activeView === 'overview' ? 'Start Tour' : 'Next step'"
+          :title="review.activeView === 'overview' ? 'Start Tour (L or →)' : 'Next step (L or →)'"
           @click="review.nextStep()"
         >
           <ChevronRight class="h-3.5 w-3.5" />

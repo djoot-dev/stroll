@@ -7,6 +7,7 @@ import { createRenderer, defineComponent, nextTick, ssrContextKey } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useAuthStore } from '@/stores/auth'
 import { useReviewStore } from '@/stores/review'
+import { useSettingsStore } from '@/stores/settings'
 import type { PRSummary } from '@/types/pr'
 import InboxPeekDrawer from '../InboxPeekDrawer.vue'
 import inboxPeekSource from '../InboxPeekDrawer.vue?raw'
@@ -98,6 +99,7 @@ const { createApp } = createRenderer<MockNode, MockNode>({
       value: '',
       parent: null,
       children: [],
+      ownerDocument: { body: { offsetHeight: 0 } },
       classList: { add: () => {}, remove: () => {} },
       addEventListener: () => {},
       removeEventListener: () => {},
@@ -303,5 +305,29 @@ describe('InboxPeekDrawer triage badges and local progress pills', () => {
     expect(text).toContain('3/6 files reviewed')
     expect(text).toContain('Step 2/6 · inbox.ts')
     expect(text).toContain('Not started')
+  })
+
+  it('shows Connect GitHub in the unauthenticated empty state without a duplicate Load PR button', async () => {
+    const root = await mountDrawer([])
+    const auth = useAuthStore()
+    auth.pat = ''
+    auth.viewer = null
+    await nextTick()
+
+    const buttons = findNodes(root, (n) => n.type === 'button')
+    const loadButtons = buttons.filter((b) => collectText(b).includes('Load PR'))
+    expect(loadButtons.length).toBe(1)
+
+    const connectBtn = buttons.find((b) => collectText(b).includes('Connect GitHub'))
+    expect(connectBtn).toBeDefined()
+
+    const settings = useSettingsStore()
+    const review = useReviewStore()
+    ;(connectBtn!.props.onClick as () => void)()
+
+    expect(settings.isOpen).toBe(true)
+    expect(settings.activeSection).toBe('github')
+    expect(review.inboxPeekOpen).toBe(false)
+    review.inboxPeekOpen = true
   })
 })

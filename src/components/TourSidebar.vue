@@ -20,6 +20,7 @@ import {
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import SelectDropdown from '@/components/SelectDropdown.vue'
 import TourStepItem from '@/components/TourStepItem.vue'
+import { getOverviewConversationCounts } from '@/services/conversation'
 import { LAYER_META } from '@/services/readingOrder'
 import type { PRStackCandidate } from '@/services/prStack'
 import { computeRemainingReviewEstimate } from '@/services/reviewEstimate'
@@ -213,13 +214,7 @@ watch(
   { flush: 'post' },
 )
 
-const overviewCommentCount = computed(() => {
-  if (!review.pr) return 0
-  const reviewBodies = review.pr.reviews.filter(
-    (r) => r.state !== 'PENDING' && r.body.trim().length > 0,
-  ).length
-  return review.pr.issueComments.length + reviewBodies
-})
+const overviewConversationCounts = computed(() => getOverviewConversationCounts(review.pr))
 
 function draftCountForFile(path: string): number {
   const drafts = review.draftComments.filter((d) => d.path === path).length
@@ -484,11 +479,19 @@ function handleHideGenerated() {
 
           <span class="flex shrink-0 items-center gap-1.5">
             <span
-              v-if="overviewCommentCount > 0"
+              v-if="overviewConversationCounts.total > 0"
               class="inline-flex items-center gap-0.5 rounded-md bg-canvas-elevated px-1.5 py-0.2 font-mono text-[10px] text-ink-muted"
+              :title="`${overviewConversationCounts.total} conversation item${overviewConversationCounts.total === 1 ? '' : 's'}${overviewConversationCounts.unresolved > 0 ? ` (${overviewConversationCounts.unresolved} unresolved)` : ''}`"
             >
               <MessageSquare class="h-2.5 w-2.5" />
-              {{ overviewCommentCount }}
+              {{ overviewConversationCounts.total }}
+            </span>
+            <span
+              v-if="overviewConversationCounts.unresolved > 0"
+              class="inline-flex items-center rounded-md border border-ochre-border bg-ochre-soft px-1.5 py-0.2 font-mono text-[10px] font-semibold text-ochre-text"
+              :title="`${overviewConversationCounts.unresolved} unresolved thread${overviewConversationCounts.unresolved === 1 ? '' : 's'}`"
+            >
+              {{ overviewConversationCounts.unresolved }}
             </span>
             <kbd class="rounded border border-border bg-canvas px-1 font-mono text-[9.5px] text-ink-faint">0</kbd>
           </span>

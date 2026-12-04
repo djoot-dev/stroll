@@ -34,6 +34,7 @@ import {
   XCircle,
 } from '@lucide/vue'
 import { computed, nextTick, ref, watch } from 'vue'
+import { getOverviewConversationCounts } from '@/services/conversation'
 import {
   parseChecklistProgress,
   renderSafeMarkdown,
@@ -107,6 +108,9 @@ const orderedCommits = computed(() => {
 const commentDraft = ref('')
 const commentPreviewMode = ref(false)
 const commentEditorRef = ref<InstanceType<typeof MarkdownEditor> | null>(null)
+function setCommentEditorRef(el: unknown) {
+  commentEditorRef.value = (el as InstanceType<typeof MarkdownEditor> | null) ?? null
+}
 const conversationBodyRefs = new Map<string, HTMLElement>()
 function setConversationBodyRef(id: string, el: unknown) {
   if (el instanceof HTMLElement) conversationBodyRefs.set(id, el)
@@ -479,7 +483,7 @@ const conversationItems = computed<ConversationItem[]>(() => {
 })
 
 const unresolvedThreadCount = computed(
-  () => (pr.value?.threads ?? []).filter((t) => !t.isResolved && t.comments.length > 0).length,
+  () => getOverviewConversationCounts(pr.value).unresolved,
 )
 
 const filteredConversationItems = computed(() => {
@@ -728,8 +732,8 @@ async function handlePostComment() {
 
 const tourCtaLabel = computed(() =>
   review.reviewedCount > 0 || review.tourStarted
-    ? 'Continue Guided Tour'
-    : 'Start Guided Tour',
+    ? 'Continue Tour'
+    : 'Start Tour',
 )
 
 const remainingEstimate = computed(() =>
@@ -1714,10 +1718,13 @@ async function handleRerequestReviewer(reviewer: ReviewerSummary) {
       </div>
 
       <div class="flex flex-col">
+        <template
+          v-for="section in historyNewestFirst ? (['composer', 'list'] as const) : (['list', 'composer'] as const)"
+          :key="section"
+        >
         <div
-          v-if="filteredConversationItems.length === 0"
+          v-if="section === 'list' && filteredConversationItems.length === 0"
           class="px-5 py-5 text-xs text-ink-faint"
-          :class="historyNewestFirst ? 'order-2' : 'order-1'"
         >
           {{
             pr.state === 'OPEN' && showUnresolvedOnly
@@ -1727,9 +1734,8 @@ async function handleRerequestReviewer(reviewer: ReviewerSummary) {
         </div>
 
         <div
-          v-else
+          v-else-if="section === 'list'"
           class="divide-y divide-border-muted"
-          :class="historyNewestFirst ? 'order-2' : 'order-1'"
         >
         <article
           v-for="item in filteredConversationItems"
@@ -1995,11 +2001,12 @@ async function handleRerequestReviewer(reviewer: ReviewerSummary) {
 
       <!-- Reply Composer -->
       <div
+        v-else
         class="border-border-muted bg-canvas/50 p-4"
-        :class="historyNewestFirst ? 'order-1 border-b' : 'order-2 border-t'"
+        :class="historyNewestFirst ? 'border-b' : 'border-t'"
       >
         <MarkdownEditor
-          ref="commentEditorRef"
+          :ref="setCommentEditorRef"
           v-model="commentDraft"
           v-model:preview="commentPreviewMode"
           :rows="6"
@@ -2031,6 +2038,7 @@ async function handleRerequestReviewer(reviewer: ReviewerSummary) {
           </template>
         </MarkdownEditor>
       </div>
+        </template>
       </div>
     </section>
 
