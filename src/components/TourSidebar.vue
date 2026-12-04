@@ -566,7 +566,7 @@ function handleHideGenerated() {
       </div>
 
       <!-- Status Filters & View Toolbar (2 compact rows) -->
-      <div ref="optionsContainerRef" class="relative space-y-1.5 border-b border-border-muted px-2.5 py-2">
+      <div ref="optionsContainerRef" class="relative flex flex-col gap-1.5 border-b border-border-muted px-2.5 py-2">
         <div class="flex items-center gap-1 overflow-x-auto no-scrollbar">
           <button
             type="button"
