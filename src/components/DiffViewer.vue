@@ -73,8 +73,8 @@ import {
   isBinaryFilePath,
   isImageFilePath,
 } from '@/services/github'
-import { highlightLinesWithCodeMirror, type HighlightSpan } from '@/services/highlighter'
-import { buildLineTokenParts, type DiffTokenPart } from '@/services/inlineDiff'
+import { createDiffTokenCache } from '@/services/diffHighlighting'
+import type { DiffTokenPart } from '@/services/inlineDiff'
 import {
   buildExternalEditorUrl,
   gitBlameLine,
@@ -1054,53 +1054,32 @@ function selectionRowClass(key: string): string {
 }
 
 /**
- * Pre-computes CodeMirror 6 highlight spans, intra-line word diff ranges,
- * and resolvable PR identifier parts for every DiffLine key in the current file.
+ * Per-file CodeMirror 6 token cache that eagerly highlights hunk segments and
+ * defers highlighting collapsed gap segments until they are expanded.
  * Skipped when a generated/lockfile diff is collapsed or when viewing binary/image previews.
  */
+const diffTokenCache = computed(() =>
+  createDiffTokenCache({
+    segments: segments.value,
+    language: props.step.file.language,
+    headSymbols: hoverableSymbols.value,
+    baseSymbols: baseHoverableSymbols.value,
+    headLocalScope: headLocalScope.value,
+    baseLocalScope: baseLocalScope.value,
+    disabled:
+      isCollapsedGenerated.value ||
+      isPureRenameFile.value ||
+      showImagePreview.value ||
+      isNonImageBinary.value,
+  }),
+)
+
 const tokenizedByKey = computed(() => {
-  const partMap = new Map<string, DiffTokenPart[]>()
-  if (
-    isCollapsedGenerated.value ||
-    isPureRenameFile.value ||
-    showImagePreview.value ||
-    isNonImageBinary.value
-  ) {
-    return partMap
+  const cache = diffTokenCache.value
+  cache.highlightExpandedGaps(expandedGaps.value)
+  return {
+    get: (key: string) => cache.partsByKey.get(key),
   }
-
-  const allLines: DiffLine[] = []
-  for (const seg of segments.value) {
-    allLines.push(...seg.lines)
-  }
-
-  const tokenized = highlightLinesWithCodeMirror(
-    allLines.map((l) => l.content),
-    props.step.file.language,
-  )
-
-  const headIndex = hoverableSymbols.value
-  const baseIndex = baseHoverableSymbols.value
-  const headScope = headLocalScope.value
-  const baseScope = baseLocalScope.value
-
-  allLines.forEach((line, idx) => {
-    const spans: HighlightSpan[] = tokenized[idx] ?? [{ text: line.content || ' ', className: '' }]
-    const isDel = line.type === 'del'
-    const lineIndex = isDel ? baseIndex : headIndex
-    const lineNum = isDel ? line.oldLineNumber : (line.newLineNumber ?? line.oldLineNumber)
-    const scope = isDel ? baseScope : headScope
-    const lineLookup: HoverableSymbols =
-      lineNum != null && scope.bindings.length > 0
-        ? {
-            has: (name, ctx) =>
-              scope.hasAtLine(name, lineNum, ctx) || lineIndex.has(name, ctx),
-          }
-        : lineIndex
-    partMap.set(line.key, buildLineTokenParts(spans, lineLookup, line.inlineChanges))
-  })
-
-  return partMap
 })
 
 function inlineChangeClass(
