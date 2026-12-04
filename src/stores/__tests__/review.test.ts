@@ -1719,6 +1719,41 @@ describe('useReviewStore incremental re-review (since last review)', () => {
     expect(store.inboxPeekOpen).toBe(false)
   })
 
+  it('refreshes the PR inbox when opening inbox peek while authenticated and idle', () => {
+    const auth = useAuthStore()
+    const refreshSpy = vi.spyOn(auth, 'refreshRequestedPRs').mockResolvedValue(true)
+    const store = useReviewStore()
+
+    // Unauthenticated: does not refresh
+    store.toggleInboxPeek(true)
+    expect(store.inboxPeekOpen).toBe(true)
+    expect(refreshSpy).not.toHaveBeenCalled()
+    store.toggleInboxPeek(false)
+
+    // Authenticated & already loading: does not trigger a duplicate refresh
+    auth.pat = 'ghp_test_token'
+    auth.viewer = { login: 'octocat', avatarUrl: '' }
+    auth.isLoading = true
+    store.toggleInboxPeek(true)
+    expect(refreshSpy).not.toHaveBeenCalled()
+    store.toggleInboxPeek(false)
+
+    // Authenticated & idle: triggers refresh when opening
+    auth.isLoading = false
+    store.toggleInboxPeek()
+    expect(store.inboxPeekOpen).toBe(true)
+    expect(refreshSpy).toHaveBeenCalledTimes(1)
+
+    // Calling toggleInboxPeek(true) while already open does not re-trigger refresh
+    store.toggleInboxPeek(true)
+    expect(refreshSpy).toHaveBeenCalledTimes(1)
+
+    // Closing does not trigger refresh
+    store.toggleInboxPeek(false)
+    expect(store.inboxPeekOpen).toBe(false)
+    expect(refreshSpy).toHaveBeenCalledTimes(1)
+  })
+
   it('persists reviewed state into memory and disk PR caches across PR switches and cold restarts', async () => {
     diskPRCacheMap.clear()
     saveDiskPRCacheMock.mockClear()
