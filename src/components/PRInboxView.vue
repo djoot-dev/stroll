@@ -122,6 +122,15 @@ function clearInboxFilters() {
 }
 
 const hasUnpinnedRecent = computed(() => review.recentPRs.some((item) => !item.pinned))
+const openDemoTab = computed(() => review.openTabs.find((tab) => tab.isMock) ?? null)
+
+async function handleOpenDemoPR() {
+  if (openDemoTab.value) {
+    await review.switchToTab(openDemoTab.value.key)
+    return
+  }
+  await review.loadMockPR()
+}
 
 async function refreshLocalProgress() {
   prProgress.value = await loadAllPRProgress()
@@ -735,10 +744,10 @@ onBeforeUnmount(() => {
               </button>
               <button
                 class="inline-flex items-center gap-1.5 rounded-xl border border-ochre-border bg-ochre-soft px-4 py-2 text-xs font-medium text-ochre-text transition-colors hover:bg-canvas-elevated"
-                @click="review.loadMockPR()"
+                @click="handleOpenDemoPR()"
               >
                 <Sparkles class="h-3.5 w-3.5" />
-                <span>Try Interactive Demo PR</span>
+                <span>{{ openDemoTab ? `Resume Demo PR #${openDemoTab.number}` : 'Try Interactive Demo PR' }}</span>
               </button>
             </div>
           </div>
@@ -811,10 +820,10 @@ onBeforeUnmount(() => {
               <button
                 type="button"
                 class="inline-flex items-center gap-1.5 rounded-xl border border-ochre-border bg-ochre-soft px-4 py-2 text-xs font-medium text-ochre-text transition-colors hover:bg-canvas-elevated"
-                @click="review.loadMockPR()"
+                @click="handleOpenDemoPR()"
               >
                 <Sparkles class="h-3.5 w-3.5" />
-                <span>Try Interactive Demo PR</span>
+                <span>{{ openDemoTab ? `Resume Demo PR #${openDemoTab.number}` : 'Try Interactive Demo PR' }}</span>
               </button>
             </div>
           </div>
@@ -830,10 +839,10 @@ onBeforeUnmount(() => {
             </p>
             <button
               class="mt-4 inline-flex items-center gap-1.5 rounded-xl border border-ochre-border bg-ochre-soft px-3.5 py-1.5 text-xs font-medium text-ochre-text transition-colors hover:bg-canvas-elevated"
-              @click="review.loadMockPR()"
+              @click="handleOpenDemoPR()"
             >
               <Sparkles class="h-3.5 w-3.5" />
-              <span>Try Interactive Demo PR</span>
+              <span>{{ openDemoTab ? `Resume Demo PR #${openDemoTab.number}` : 'Try Interactive Demo PR' }}</span>
             </button>
           </div>
 
@@ -1191,10 +1200,10 @@ onBeforeUnmount(() => {
                 </span>
                 <button
                   class="inline-flex items-center gap-1.5 text-xs text-ink-muted transition-colors hover:text-terra-text"
-                  @click="review.loadMockPR()"
+                  @click="handleOpenDemoPR()"
                 >
                   <Sparkles class="h-3.5 w-3.5" />
-                  <span>Open Interactive Demo PR</span>
+                  <span>{{ openDemoTab ? `Resume Demo PR #${openDemoTab.number}` : 'Open Interactive Demo PR' }}</span>
                 </button>
               </div>
             </div>

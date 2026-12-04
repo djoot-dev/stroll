@@ -9,6 +9,7 @@ import {
   ExternalLink,
   GitPullRequest,
   Inbox,
+  KeyRound,
   MessageSquare,
   PenLine,
   Plus,
@@ -29,10 +30,12 @@ import { getReviewDecisionDisplay } from '@/services/reviewDecision'
 import { loadAllPRProgress } from '@/services/storage'
 import { PR_FILTER_OPTIONS, useAuthStore } from '@/stores/auth'
 import { useReviewStore } from '@/stores/review'
+import { useSettingsStore } from '@/stores/settings'
 import type { PRLocalProgress, PRReviewDecision, PRSummary } from '@/types/pr'
 
 const auth = useAuthStore()
 const review = useReviewStore()
+const settings = useSettingsStore()
 
 const searchQuery = ref('')
 const listFilter = ref<'all' | 'unopened'>('all')
@@ -105,6 +108,11 @@ function handleOpenFullInbox() {
 function handleOpenLoader() {
   review.toggleInboxPeek(false)
   review.showLoaderModal = true
+}
+
+function handleConnectGitHub() {
+  review.toggleInboxPeek(false)
+  settings.openSettings('github')
 }
 </script>
 
@@ -254,11 +262,13 @@ function handleOpenLoader() {
             }}
           </p>
           <button
+            v-if="!auth.isAuthenticated"
             type="button"
-            class="mt-1 rounded-lg bg-terra px-3 py-1.5 text-xs font-semibold text-white hover:bg-terra-hover"
-            @click="handleOpenLoader"
+            class="mt-1 inline-flex items-center gap-1.5 rounded-lg bg-terra px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-terra-hover"
+            @click="handleConnectGitHub"
           >
-            Load PR by URL
+            <KeyRound class="h-3.5 w-3.5" />
+            <span>Connect GitHub</span>
           </button>
         </div>
 
