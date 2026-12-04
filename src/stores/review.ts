@@ -503,8 +503,20 @@ export const useReviewStore = defineStore('review', () => {
     }
   }
 
+  function refreshInboxIfIdle(): void {
+    const auth = useAuthStore()
+    if (auth.isAuthenticated && !auth.isLoading) {
+      void auth.refreshRequestedPRs()
+    }
+  }
+
   function toggleInboxPeek(value?: boolean): void {
-    inboxPeekOpen.value = value ?? !inboxPeekOpen.value
+    const wasOpen = inboxPeekOpen.value
+    const next = value ?? !wasOpen
+    inboxPeekOpen.value = next
+    if (!wasOpen && next) {
+      refreshInboxIfIdle()
+    }
   }
 
   function openPRInBackgroundTab(summary: PRSummary): void {
@@ -705,10 +717,7 @@ export const useReviewStore = defineStore('review', () => {
     prError.value = null
     screen.value = 'inbox'
 
-    const auth = useAuthStore()
-    if (auth.isAuthenticated && !auth.isLoading) {
-      void auth.refreshRequestedPRs()
-    }
+    refreshInboxIfIdle()
   }
 
   function resumeActivePR(): boolean {
