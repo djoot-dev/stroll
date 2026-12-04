@@ -1,29 +1,26 @@
 <script setup lang="ts">
 import {
-  ArrowDown,
   ArrowDownUp,
-  ArrowUp,
-  Check,
-  CheckCheck,
   ChevronDown,
   ChevronRight,
   Clock,
+  CornerDownRight,
   Eye,
-  EyeOff,
   FileText,
+  GitBranch,
   GitCommitHorizontal,
-  GripVertical,
   Layers,
   Loader2,
   MessageSquare,
-  Pin,
   RotateCcw,
+  SlidersHorizontal,
   Sparkles,
   X,
 } from '@lucide/vue'
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import SelectDropdown from '@/components/SelectDropdown.vue'
-import { isLockfile, LAYER_META } from '@/services/readingOrder'
+import TourStepItem from '@/components/TourStepItem.vue'
+import { LAYER_META } from '@/services/readingOrder'
 import type { PRStackCandidate } from '@/services/prStack'
 import { computeRemainingReviewEstimate } from '@/services/reviewEstimate'
 import { computeRevealScrollTop } from '@/services/scrollReveal'
@@ -43,14 +40,22 @@ const settings = useSettingsStore()
 const stepListRef = ref<HTMLElement | null>(null)
 
 const statusFilter = ref<StepStatusFilter>('all')
-const hideReviewed = ref(false)
 const groupByLayer = ref(false)
+const optionsOpen = ref(false)
+const optionsContainerRef = ref<HTMLElement | null>(null)
 
 const prevStackNode = computed(() => {
   const ancestors = review.prStack?.ancestors
   return ancestors?.length ? ancestors[ancestors.length - 1] : null
 })
 const nextStackNode = computed(() => review.prStack?.descendants[0] ?? null)
+
+const isNonDefaultBase = computed(() => {
+  const pr = review.pr
+  if (!pr) return false
+  if (review.prStack) return review.prStack.baseIsNotDefault
+  return pr.baseRefName !== 'main' && pr.baseRefName !== 'master'
+})
 
 const commitFilterOptions = computed(() => {
   const pr = review.pr
@@ -81,6 +86,34 @@ const collapsedLayers = ref<Set<ArchitecturalLayer>>(new Set())
 const showHiddenList = ref(false)
 const draggedPath = ref<string | null>(null)
 const dragOverPath = ref<string | null>(null)
+
+// --- Options Popover ------------------------------------------------------
+function handleOptionsPointerDown(e: PointerEvent) {
+  if (!optionsOpen.value) return
+  if (optionsContainerRef.value && !optionsContainerRef.value.contains(e.target as Node)) {
+    optionsOpen.value = false
+  }
+}
+
+function handleOptionsKeydown(e: KeyboardEvent) {
+  if (optionsOpen.value && e.key === 'Escape') {
+    e.preventDefault()
+    e.stopPropagation()
+    optionsOpen.value = false
+  }
+}
+
+onMounted(() => {
+  if (typeof window === 'undefined') return
+  window.addEventListener('pointerdown', handleOptionsPointerDown)
+  window.addEventListener('keydown', handleOptionsKeydown, true)
+})
+
+onBeforeUnmount(() => {
+  if (typeof window === 'undefined') return
+  window.removeEventListener('pointerdown', handleOptionsPointerDown)
+  window.removeEventListener('keydown', handleOptionsKeydown, true)
+})
 
 // --- Resizing -------------------------------------------------------------
 const isResizing = ref(false)
@@ -200,6 +233,14 @@ function unresolvedCountForFile(path: string): number {
   return review.pr?.threads.filter((t) => t.path === path && !t.isResolved).length ?? 0
 }
 
+function isUpdatedSinceLastReview(path: string): boolean {
+  return Boolean(
+    review.lastReviewedCommitOid &&
+      review.commitFilter !== 'since-last-review' &&
+      review.sinceLastReviewPaths?.has(path),
+  )
+}
+
 const filterCounts = computed(() => {
   let unreviewed = 0
   let commented = 0
@@ -216,6 +257,14 @@ const hasGeneratedVisibleSteps = computed(() =>
   review.tourSteps.some((s) => s.isGenerated),
 )
 
+const hasToolbarOptions = computed(() =>
+  Boolean(review.lastReviewedCommitOid) || hasGeneratedVisibleSteps.value,
+)
+
+const hasActiveToolbarOption = computed(
+  () => review.commitFilter === 'since-last-review',
+)
+
 const remainingEstimate = computed(() =>
   computeRemainingReviewEstimate(review.tourSteps, review.isStepReviewed),
 )
@@ -223,7 +272,6 @@ const remainingEstimate = computed(() =>
 const filteredSteps = computed<TourStep[]>(() => {
   return review.tourSteps.filter((step) => {
     const path = step.file.path
-    if (hideReviewed.value && review.isStepReviewed(path)) return false
     if (statusFilter.value === 'unreviewed') return !review.isStepReviewed(path)
     if (statusFilter.value === 'commented') return draftCountForFile(path) > 0
     if (statusFilter.value === 'unresolved') return unresolvedCountForFile(path) > 0
@@ -307,16 +355,18 @@ function onStepDragEnd() {
 
 function resetSidebarFilters() {
   statusFilter.value = 'all'
-  hideReviewed.value = false
 }
 
-function fileNameOnly(path: string): string {
-  return path.split('/').pop() ?? path
+function toggleSinceLastReviewOption() {
+  optionsOpen.value = false
+  void review.setCommitFilter(
+    review.commitFilter === 'since-last-review' ? 'all' : 'since-last-review',
+  )
 }
 
-function dirOnly(path: string): string {
-  const idx = path.lastIndexOf('/')
-  return idx > 0 ? path.slice(0, idx) : ''
+function handleHideGenerated() {
+  optionsOpen.value = false
+  review.hideGeneratedSteps()
 }
 </script>
 
@@ -324,7 +374,7 @@ function dirOnly(path: string): string {
   <Transition name="sidebar-slide">
     <aside
       v-if="review.sidebarOpen && review.pr"
-      class="@container relative flex shrink-0 flex-col border-r border-border bg-canvas-subtle"
+      class="relative flex shrink-0 flex-col border-r border-border bg-canvas-subtle"
       :style="{ width: `${settings.sidebarWidth}px`, '--sidebar-width': `${settings.sidebarWidth}px` }"
     >
       <!-- Resize handle -->
@@ -349,43 +399,68 @@ function dirOnly(path: string): string {
       </div>
 
       <!-- PR Summary Header -->
-      <div class="border-b border-border p-3.5">
-        <h2 class="line-clamp-2 text-xs font-semibold leading-snug text-ink">
+      <div class="space-y-2 border-b border-border p-3">
+        <h2
+          class="line-clamp-2 text-xs font-semibold leading-snug text-ink"
+          :title="review.pr.title"
+        >
           {{ review.pr.title }}
         </h2>
-        <div class="mt-2 flex flex-col items-start gap-1 text-[11px] text-ink-muted @[260px]:flex-row @[260px]:items-center @[260px]:justify-between @[260px]:gap-2">
-          <span class="shrink-0 whitespace-nowrap">
-            {{ review.reviewedCount }} / {{ review.tourSteps.length }} reviewed
-          </span>
-          <span
-            class="w-full truncate font-mono text-[10.5px] text-ink-faint @[260px]:w-auto"
+
+        <!-- Dedicated full-width branch line + separate non-default base row -->
+        <div class="space-y-1">
+          <div
+            class="flex min-w-0 items-center gap-1.5 text-[11px] text-ink-muted"
             :title="`${review.pr.headRefName} → ${review.pr.baseRefName}`"
           >
-            {{ review.pr.headRefName }} → {{ review.pr.baseRefName }}
-          </span>
-        </div>
-        <div class="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-canvas-elevated">
+            <GitBranch class="h-3 w-3 shrink-0 text-ink-faint" />
+            <code class="truncate font-mono text-[11px] text-ink-secondary">
+              {{ review.pr.headRefName }}
+            </code>
+          </div>
           <div
-            class="h-full rounded-full bg-pine transition-all duration-300"
-            :style="{
-              width: review.tourSteps.length
-                ? `${Math.round((review.reviewedCount / review.tourSteps.length) * 100)}%`
-                : '0%',
-            }"
-          />
+            v-if="isNonDefaultBase"
+            class="flex min-w-0 items-center gap-1.5 pl-1 text-[10.5px] text-ink-faint"
+            :title="`Target branch: ${review.pr.baseRefName}`"
+          >
+            <CornerDownRight class="h-3 w-3 shrink-0 opacity-75" />
+            <code class="truncate rounded border border-border-muted bg-canvas px-1.5 py-0.2 font-mono text-[10.5px] text-ink-secondary">
+              {{ review.pr.baseRefName }}
+            </code>
+          </div>
         </div>
-        <p
-          v-if="remainingEstimate"
-          data-testid="tour-remaining-estimate"
-          class="mt-1.5 flex items-center gap-1.5 text-[11px] leading-snug"
-          :class="remainingEstimate.remainingFiles === 0 ? 'text-pine-text' : 'text-ink-muted'"
-        >
-          <Clock class="h-3 w-3 shrink-0 opacity-80" />
-          <span>{{ remainingEstimate.summary }}</span>
-        </p>
+
+        <!-- Single-line Progress + Remaining Estimate -->
+        <div class="space-y-1.5">
+          <div class="flex items-center justify-between gap-2 text-[11px] text-ink-muted">
+            <span class="shrink-0 whitespace-nowrap tabular-nums">
+              {{ review.reviewedCount }} / {{ review.tourSteps.length }} reviewed
+            </span>
+            <span
+              v-if="remainingEstimate"
+              data-testid="tour-remaining-estimate"
+              class="inline-flex min-w-0 items-center gap-1 truncate tabular-nums"
+              :class="remainingEstimate.remainingFiles === 0 ? 'text-pine-text' : 'text-ink-muted'"
+              :title="remainingEstimate.summary"
+            >
+              <Clock class="h-3 w-3 shrink-0 opacity-80" />
+              <span class="truncate">{{ remainingEstimate.timeLabel }}</span>
+            </span>
+          </div>
+          <div class="h-1 w-full overflow-hidden rounded-full bg-canvas-elevated">
+            <div
+              class="h-full rounded-full bg-pine transition-all duration-300"
+              :style="{
+                width: review.tourSteps.length
+                  ? `${Math.round((review.reviewedCount / review.tourSteps.length) * 100)}%`
+                  : '0%',
+              }"
+            />
+          </div>
+        </div>
 
         <!-- Commit / Scope Filter -->
-        <div v-if="review.pr.commits.length > 0" class="mt-2.5 flex items-center gap-1.5">
+        <div v-if="review.pr.commits.length > 0" class="flex items-center gap-1.5">
           <GitCommitHorizontal class="h-3.5 w-3.5 shrink-0 text-ink-faint" />
           <SelectDropdown
             :model-value="review.commitFilter"
@@ -408,10 +483,10 @@ function dirOnly(path: string): string {
         </div>
       </div>
 
-      <!-- Pinned Step 0: PR Overview -->
-      <div class="border-b border-border-muted px-2.5 py-2">
+      <!-- Pinned Step 0: Compact 1-line PR Overview + Stack -->
+      <div class="space-y-1.5 border-b border-border-muted px-2.5 py-2">
         <button
-          class="group flex w-full flex-col items-start gap-1.5 rounded-xl border px-2.5 py-2 text-left transition-all @[260px]:flex-row @[260px]:items-center @[260px]:justify-between @[260px]:gap-2"
+          class="group flex w-full items-center justify-between gap-2 rounded-xl border px-2 py-1.5 text-left transition-all"
           :class="
             review.activeView === 'overview'
               ? 'stroll-card border-terra-border bg-terra-soft'
@@ -420,7 +495,7 @@ function dirOnly(path: string): string {
           title="PR Overview (0 or O)"
           @click="review.openOverview()"
         >
-          <div class="flex w-full min-w-0 items-center gap-2.5 @[260px]:w-auto">
+          <span class="flex min-w-0 items-center gap-2">
             <span
               class="flex h-5 w-5 shrink-0 items-center justify-center rounded-full transition-colors"
               :class="
@@ -431,20 +506,15 @@ function dirOnly(path: string): string {
             >
               <FileText class="h-3 w-3" />
             </span>
-            <div class="min-w-0 flex-1">
-              <div
-                class="truncate text-xs font-semibold"
-                :class="review.activeView === 'overview' ? 'text-ink' : 'text-ink-secondary group-hover:text-ink'"
-              >
-                Overview
-              </div>
-              <div class="truncate text-[10px] text-ink-faint">
-                Description, checks &amp; discussion
-              </div>
-            </div>
-          </div>
+            <span
+              class="truncate text-xs font-semibold"
+              :class="review.activeView === 'overview' ? 'text-ink' : 'text-ink-secondary group-hover:text-ink'"
+            >
+              Overview
+            </span>
+          </span>
 
-          <div class="flex shrink-0 items-center gap-1.5 pl-[30px] @[260px]:pl-0">
+          <span class="flex shrink-0 items-center gap-1.5">
             <span
               v-if="overviewCommentCount > 0"
               class="inline-flex items-center gap-0.5 rounded-md bg-canvas-elevated px-1.5 py-0.2 font-mono text-[10px] text-ink-muted"
@@ -453,12 +523,12 @@ function dirOnly(path: string): string {
               {{ overviewCommentCount }}
             </span>
             <kbd class="rounded border border-border bg-canvas px-1 font-mono text-[9.5px] text-ink-faint">0</kbd>
-          </div>
+          </span>
         </button>
 
         <div
           v-if="review.prStack"
-          class="mt-1.5 flex flex-col gap-1 rounded-lg border border-border-muted bg-canvas px-2.5 py-1.5 text-[10.5px] text-ink-muted"
+          class="flex flex-col gap-1 rounded-lg border border-border-muted bg-canvas px-2.5 py-1.5 text-[10.5px] text-ink-muted"
         >
           <div class="flex items-center justify-between gap-2">
             <span class="truncate" :title="`PR stack ${review.prStack.currentPosition}/${review.prStack.totalCount} (base: ${review.pr?.baseRefName})`">
@@ -512,7 +582,7 @@ function dirOnly(path: string): string {
         <div
           v-if="review.prStack && review.prError"
           role="alert"
-          class="mt-1.5 flex items-start justify-between gap-1.5 rounded-lg border border-crimson-border bg-crimson-soft px-2.5 py-1.5 text-[10.5px] text-crimson-text"
+          class="flex items-start justify-between gap-1.5 rounded-lg border border-crimson-border bg-crimson-soft px-2.5 py-1.5 text-[10.5px] text-crimson-text"
         >
           <span class="min-w-0 break-words">{{ review.prError }}</span>
           <button
@@ -527,29 +597,26 @@ function dirOnly(path: string): string {
         </div>
       </div>
 
-      <!-- Status Filters & Grouping Controls -->
-      <div class="space-y-1.5 border-b border-border-muted px-2.5 py-2">
-        <div class="flex flex-wrap items-center gap-1">
+      <!-- Status Filters & View Toolbar (2 compact rows) -->
+      <div ref="optionsContainerRef" class="relative space-y-1.5 border-b border-border-muted px-2.5 py-2">
+        <div class="flex items-center gap-1 overflow-x-auto no-scrollbar">
           <button
             type="button"
-            :aria-pressed="statusFilter === 'all' && !hideReviewed"
-            class="rounded-md px-1.5 py-0.5 text-[10.5px] font-medium transition-colors"
+            :aria-pressed="statusFilter === 'all'"
+            class="shrink-0 rounded-md px-1.5 py-0.5 text-[10.5px] font-medium transition-colors"
             :class="
-              statusFilter === 'all' && !hideReviewed
+              statusFilter === 'all'
                 ? 'bg-terra-soft text-terra-text'
                 : 'text-ink-muted hover:bg-canvas-elevated hover:text-ink'
             "
-            @click="
-              statusFilter = 'all';
-              hideReviewed = false
-            "
+            @click="statusFilter = 'all'"
           >
             All
           </button>
           <button
             type="button"
             :aria-pressed="statusFilter === 'unreviewed'"
-            class="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] font-medium transition-colors"
+            class="inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] font-medium transition-colors"
             :class="
               statusFilter === 'unreviewed'
                 ? 'bg-terra-soft text-terra-text'
@@ -565,7 +632,7 @@ function dirOnly(path: string): string {
           <button
             type="button"
             :aria-pressed="statusFilter === 'commented'"
-            class="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] font-medium transition-colors"
+            class="inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] font-medium transition-colors"
             :class="
               statusFilter === 'commented'
                 ? 'bg-terra-soft text-terra-text'
@@ -581,7 +648,7 @@ function dirOnly(path: string): string {
           <button
             type="button"
             :aria-pressed="statusFilter === 'unresolved'"
-            class="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] font-medium transition-colors"
+            class="inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] font-medium transition-colors"
             :class="
               statusFilter === 'unresolved'
                 ? 'bg-terra-soft text-terra-text'
@@ -594,64 +661,10 @@ function dirOnly(path: string): string {
               {{ filterCounts.unresolved }}
             </span>
           </button>
-          <button
-            v-if="review.lastReviewedCommitOid"
-            type="button"
-            :aria-pressed="review.commitFilter === 'since-last-review'"
-            :disabled="review.isLoadingCommitFilter"
-            class="inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10.5px] font-medium transition-colors disabled:opacity-50"
-            :class="
-              review.commitFilter === 'since-last-review'
-                ? 'border-ochre-border bg-ochre-soft text-ochre-text'
-                : 'border-border-muted bg-canvas text-ink-muted hover:border-ochre-border hover:bg-ochre-soft/50 hover:text-ochre-text'
-            "
-            :title="`Show only files touched since ${review.lastReviewedCommitOid.slice(0, 7)}`"
-            @click="
-              review.setCommitFilter(
-                review.commitFilter === 'since-last-review' ? 'all' : 'since-last-review',
-              )
-            "
-          >
-            <Sparkles class="h-2.5 w-2.5" />
-            <span>Since last review</span>
-            <span
-              v-if="review.sinceLastReviewPaths !== null"
-              class="font-mono text-[9.5px] opacity-80"
-            >
-              {{ review.sinceLastReviewPaths.size }}
-            </span>
-          </button>
         </div>
 
-        <div class="flex flex-col items-start gap-1.5 @[260px]:flex-row @[260px]:flex-wrap @[260px]:items-center @[260px]:justify-between">
-          <button
-            type="button"
-            :aria-pressed="hideReviewed"
-            class="inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-medium transition-colors"
-            :class="
-              hideReviewed
-                ? 'border-pine-border bg-pine-soft text-pine-text'
-                : 'border-border-muted bg-canvas text-ink-muted hover:bg-canvas-elevated hover:text-ink'
-            "
-            title="Hide reviewed files"
-            @click="hideReviewed = !hideReviewed"
-          >
-            <CheckCheck class="h-3 w-3" />
-            <span>Hide reviewed</span>
-          </button>
-
-          <div class="flex flex-wrap items-center gap-1">
-            <button
-              v-if="hasGeneratedVisibleSteps"
-              type="button"
-              class="inline-flex items-center gap-1 rounded-md border border-border-muted bg-canvas px-1.5 py-0.5 text-[10px] font-medium text-ink-muted transition-colors hover:bg-canvas-elevated hover:text-ink"
-              title="Hide generated files & lockfiles from tour"
-              @click="review.hideGeneratedSteps()"
-            >
-              <Sparkles class="h-2.5 w-2.5" />
-              <span>Mute gen</span>
-            </button>
-
+        <div class="flex items-center justify-between gap-1.5">
+          <div class="flex min-w-0 items-center gap-1">
             <button
               type="button"
               class="inline-flex items-center gap-1 rounded-md border border-border-muted bg-canvas px-1.5 py-0.5 text-[10px] font-medium text-ink-muted transition-colors hover:bg-canvas-elevated hover:text-ink"
@@ -679,6 +692,68 @@ function dirOnly(path: string): string {
               <span>Layers</span>
             </button>
           </div>
+
+          <button
+            v-if="hasToolbarOptions"
+            type="button"
+            aria-haspopup="menu"
+            :aria-expanded="optionsOpen"
+            class="inline-flex shrink-0 items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-medium transition-colors"
+            :class="
+              optionsOpen || hasActiveToolbarOption
+                ? 'border-terra-border bg-terra-soft text-terra-text'
+                : 'border-border-muted bg-canvas text-ink-muted hover:bg-canvas-elevated hover:text-ink'
+            "
+            title="More tour options"
+            @click="optionsOpen = !optionsOpen"
+          >
+            <SlidersHorizontal class="h-3 w-3" />
+            <span>Options</span>
+            <span v-if="hasActiveToolbarOption" class="h-1.5 w-1.5 rounded-full bg-ochre-text" />
+          </button>
+        </div>
+
+        <!-- View Options Popover -->
+        <div
+          v-if="optionsOpen && hasToolbarOptions"
+          role="menu"
+          aria-label="Tour view options"
+          class="animate-pop-in stroll-elevated absolute right-2.5 top-full z-20 mt-1 w-56 space-y-1 rounded-xl border border-border bg-canvas-subtle p-1.5 text-[11px]"
+        >
+          <button
+            v-if="review.lastReviewedCommitOid"
+            type="button"
+            role="menuitemcheckbox"
+            :aria-checked="review.commitFilter === 'since-last-review'"
+            :disabled="review.isLoadingCommitFilter"
+            class="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-canvas-elevated disabled:opacity-50"
+            :class="review.commitFilter === 'since-last-review' ? 'bg-ochre-soft/60 text-ochre-text' : 'text-ink-secondary'"
+            :title="`Show only files touched since ${review.lastReviewedCommitOid.slice(0, 7)}`"
+            @click="toggleSinceLastReviewOption"
+          >
+            <span class="flex items-center gap-1.5 truncate">
+              <Sparkles class="h-3 w-3 shrink-0" />
+              <span class="truncate">Since last review</span>
+            </span>
+            <span
+              v-if="review.sinceLastReviewPaths !== null"
+              class="shrink-0 font-mono text-[10px] opacity-80"
+            >
+              {{ review.sinceLastReviewPaths.size }}
+            </span>
+          </button>
+
+          <button
+            v-if="hasGeneratedVisibleSteps"
+            type="button"
+            role="menuitem"
+            class="flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-ink-secondary transition-colors hover:bg-canvas-elevated hover:text-ink"
+            title="Hide generated files & lockfiles from tour"
+            @click="handleHideGenerated"
+          >
+            <Sparkles class="h-3 w-3 shrink-0 text-ink-faint" />
+            <span>Hide generated &amp; lockfiles</span>
+          </button>
         </div>
       </div>
 
@@ -690,7 +765,7 @@ function dirOnly(path: string): string {
         >
           <span>No files match the current filter.</span>
           <button
-            v-if="statusFilter !== 'all' || hideReviewed"
+            v-if="statusFilter !== 'all'"
             type="button"
             class="rounded-md border border-border bg-canvas px-2 py-1 text-[11px] font-medium text-terra-text transition-colors hover:bg-terra-soft"
             @click="resetSidebarFilters"
@@ -724,75 +799,20 @@ function dirOnly(path: string): string {
             </button>
 
             <div v-if="!collapsedLayers.has(group.layer)" class="space-y-1 pl-1">
-              <button
+              <TourStepItem
                 v-for="step in group.steps"
                 :key="step.file.path"
-                :data-step-index="step.stepIndex"
-                class="group relative flex w-full items-start gap-2.5 rounded-xl border px-2 py-2 text-left transition-all"
-                :class="
-                  review.activeView === 'step' && step.stepIndex === review.currentStepIndex
-                    ? 'stroll-card border-terra-border bg-terra-soft'
-                    : 'border-transparent hover:border-border-muted hover:bg-canvas-elevated/60'
-                "
-                @click="review.goToStep(step.stepIndex)"
-              >
-                <span
-                  class="relative z-10 mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full font-mono text-[10px] font-semibold transition-all"
-                  :class="
-                    review.isStepReviewed(step.file.path)
-                      ? 'animate-check-pop bg-pine text-white shadow-xs'
-                      : review.activeView === 'step' && step.stepIndex === review.currentStepIndex
-                        ? 'bg-terra text-white ring-3 ring-terra-soft shadow-xs'
-                        : 'border border-border bg-canvas-subtle text-ink-muted group-hover:border-terra-border group-hover:text-ink'
-                  "
-                  :title="review.isStepReviewed(step.file.path) ? 'Reviewed' : `Step ${step.stepIndex + 1}`"
-                >
-                  <Check v-if="review.isStepReviewed(step.file.path)" class="h-3 w-3" />
-                  <template v-else>{{ step.stepIndex + 1 }}</template>
-                </span>
-
-                <div class="min-w-0 flex-1 space-y-1">
-                  <div class="flex flex-col items-start gap-1 @[260px]:flex-row @[260px]:items-center @[260px]:justify-between @[260px]:gap-1.5">
-                    <div class="flex w-full min-w-0 flex-col items-start gap-1 @[260px]:w-auto @[260px]:flex-row @[260px]:items-center @[260px]:gap-1.5">
-                      <span
-                        v-if="step.isGenerated"
-                        class="shrink-0 rounded border border-border bg-canvas-elevated px-1 py-0.2 font-mono text-[9px] font-semibold text-ink-muted"
-                      >
-                        {{ isLockfile(step.file.path) ? 'LOCKFILE' : 'GENERATED' }}
-                      </span>
-                      <span
-                        class="w-full truncate font-mono text-xs font-medium @[260px]:w-auto"
-                        :class="
-                          review.activeView === 'step' && step.stepIndex === review.currentStepIndex
-                            ? 'text-ink'
-                            : step.isGenerated
-                              ? 'text-ink-muted group-hover:text-ink'
-                              : 'text-ink-secondary group-hover:text-ink'
-                        "
-                      >
-                        {{ fileNameOnly(step.file.path) }}
-                      </span>
-                    </div>
-
-                    <span
-                      v-if="draftCountForFile(step.file.path) > 0"
-                      class="inline-flex shrink-0 items-center gap-0.5 rounded-md bg-terra-soft px-1.5 py-0.2 font-mono text-[10px] font-medium text-terra-text"
-                    >
-                      <MessageSquare class="h-2.5 w-2.5" />
-                      {{ draftCountForFile(step.file.path) }}
-                    </span>
-                  </div>
-
-                  <div class="flex flex-col items-start gap-1 text-[10px] text-ink-faint @[260px]:flex-row @[260px]:items-center @[260px]:justify-between @[260px]:gap-2">
-                    <span class="w-full truncate @[260px]:w-auto">{{ dirOnly(step.file.path) || '.' }}</span>
-                    <span class="shrink-0 font-mono">
-                      <span class="text-pine-text">+{{ step.file.additions }}</span>
-                      <span class="mx-0.5 text-ink-faint">/</span>
-                      <span class="text-crimson-text">-{{ step.file.deletions }}</span>
-                    </span>
-                  </div>
-                </div>
-              </button>
+                :step="step"
+                :active="review.activeView === 'step' && step.stepIndex === review.currentStepIndex"
+                :reviewed="review.isStepReviewed(step.file.path)"
+                :pinned="review.pinnedPaths.has(step.file.path)"
+                :updated-since-last-review="isUpdatedSinceLastReview(step.file.path)"
+                :unresolved-count="unresolvedCountForFile(step.file.path)"
+                :comment-count="draftCountForFile(step.file.path)"
+                @select="review.goToStep(step.stepIndex)"
+                @toggle-pin="review.togglePinStep(step.file.path)"
+                @toggle-hide="review.toggleHideStep(step.file.path)"
+              />
             </div>
           </div>
         </div>
@@ -805,166 +825,31 @@ function dirOnly(path: string): string {
             class="pointer-events-none absolute top-5 bottom-5 left-[17px] w-px bg-border"
           />
 
-          <div
+          <TourStepItem
             v-for="step in filteredSteps"
             :key="step.file.path"
-            :data-step-index="step.stepIndex"
-            role="button"
-            tabindex="0"
-            draggable="true"
-            class="group relative flex w-full cursor-pointer items-start gap-2.5 rounded-xl border px-2 py-2 text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-terra"
-            :class="[
-              review.activeView === 'step' && step.stepIndex === review.currentStepIndex
-                ? 'stroll-card border-terra-border bg-terra-soft'
-                : 'border-transparent hover:border-border-muted hover:bg-canvas-elevated/60',
-              dragOverPath === step.file.path ? 'ring-1 ring-terra-border bg-terra-soft/40' : '',
-              draggedPath === step.file.path ? 'opacity-50' : '',
-            ]"
-            @click="review.goToStep(step.stepIndex)"
-            @keydown.enter.self.prevent="review.goToStep(step.stepIndex)"
-            @keydown.space.self.prevent="review.goToStep(step.stepIndex)"
+            :step="step"
+            :active="review.activeView === 'step' && step.stepIndex === review.currentStepIndex"
+            :reviewed="review.isStepReviewed(step.file.path)"
+            :pinned="review.pinnedPaths.has(step.file.path)"
+            :updated-since-last-review="isUpdatedSinceLastReview(step.file.path)"
+            :unresolved-count="unresolvedCountForFile(step.file.path)"
+            :comment-count="draftCountForFile(step.file.path)"
+            draggable
+            :can-move-up="step.stepIndex > 0"
+            :can-move-down="step.stepIndex < review.tourSteps.length - 1"
+            :is-dragged="draggedPath === step.file.path"
+            :is-drag-over="dragOverPath === step.file.path"
+            @select="review.goToStep(step.stepIndex)"
+            @toggle-pin="review.togglePinStep(step.file.path)"
+            @move-up="review.moveStep(step.file.path, -1)"
+            @move-down="review.moveStep(step.file.path, 1)"
+            @toggle-hide="review.toggleHideStep(step.file.path)"
             @dragstart="onStepDragStart($event, step.file.path)"
             @dragover="onStepDragOver($event, step.file.path)"
             @drop="onStepDrop($event, step.file.path)"
             @dragend="onStepDragEnd"
-          >
-            <!-- Stepping-Stone Trail Node -->
-            <span
-              class="relative z-10 mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full font-mono text-[10px] font-semibold transition-all"
-              :class="
-                review.isStepReviewed(step.file.path)
-                  ? 'animate-check-pop bg-pine text-white shadow-xs'
-                  : review.activeView === 'step' && step.stepIndex === review.currentStepIndex
-                    ? 'bg-terra text-white ring-3 ring-terra-soft shadow-xs'
-                    : 'border border-border bg-canvas-subtle text-ink-muted group-hover:border-terra-border group-hover:text-ink'
-              "
-              :title="review.isStepReviewed(step.file.path) ? 'Reviewed' : `Step ${step.stepIndex + 1}`"
-            >
-              <Check v-if="review.isStepReviewed(step.file.path)" class="h-3 w-3" />
-              <template v-else>{{ step.stepIndex + 1 }}</template>
-            </span>
-
-            <!-- Step File Metadata -->
-            <div class="min-w-0 flex-1 space-y-1">
-              <div class="flex flex-col items-start gap-1 @[260px]:flex-row @[260px]:items-center @[260px]:justify-between @[260px]:gap-1.5">
-                <div class="flex w-full min-w-0 flex-col items-start gap-1 @[260px]:w-auto @[260px]:flex-row @[260px]:items-center @[260px]:gap-1.5">
-                  <span
-                    v-if="step.isGenerated"
-                    class="shrink-0 rounded border border-border bg-canvas-elevated px-1 py-0.2 font-mono text-[9px] font-semibold text-ink-muted"
-                  >
-                    {{ isLockfile(step.file.path) ? 'LOCKFILE' : 'GENERATED' }}
-                  </span>
-                  <span
-                    v-else
-                    class="shrink-0 rounded border px-1 py-0.2 font-mono text-[9px] font-semibold"
-                    :class="LAYER_META[step.layer].badgeClass"
-                  >
-                    {{ LAYER_META[step.layer].shortLabel }}
-                  </span>
-                  <span
-                    class="w-full truncate font-mono text-xs font-medium @[260px]:w-auto"
-                    :class="
-                      review.activeView === 'step' && step.stepIndex === review.currentStepIndex
-                        ? 'text-ink'
-                        : step.isGenerated
-                          ? 'text-ink-muted group-hover:text-ink'
-                          : 'text-ink-secondary group-hover:text-ink'
-                    "
-                  >
-                    {{ fileNameOnly(step.file.path) }}
-                  </span>
-                </div>
-
-                <div class="flex shrink-0 items-center gap-1">
-                  <span
-                    v-if="
-                      review.lastReviewedCommitOid &&
-                      review.commitFilter !== 'since-last-review' &&
-                      review.sinceLastReviewPaths?.has(step.file.path)
-                    "
-                    class="shrink-0 rounded border border-ochre-border bg-ochre-soft px-1 py-0.2 font-mono text-[9px] font-semibold text-ochre-text"
-                    :title="`Touched since ${review.lastReviewedCommitOid.slice(0, 7)}`"
-                  >
-                    UPDATED
-                  </span>
-                  <span
-                    v-if="unresolvedCountForFile(step.file.path) > 0"
-                    class="inline-flex shrink-0 items-center gap-0.5 rounded-md border border-ochre-border bg-ochre-soft px-1.5 py-0.2 font-mono text-[10px] font-semibold text-ochre-text"
-                    :title="`${unresolvedCountForFile(step.file.path)} unresolved thread(s)`"
-                  >
-                    <MessageSquare class="h-2.5 w-2.5" />
-                    {{ unresolvedCountForFile(step.file.path) }}
-                  </span>
-                  <span
-                    v-else-if="draftCountForFile(step.file.path) > 0"
-                    class="inline-flex shrink-0 items-center gap-0.5 rounded-md bg-terra-soft px-1.5 py-0.2 font-mono text-[10px] font-medium text-terra-text"
-                  >
-                    <MessageSquare class="h-2.5 w-2.5" />
-                    {{ draftCountForFile(step.file.path) }}
-                  </span>
-                </div>
-              </div>
-
-              <div class="flex flex-col items-start gap-1 text-[10px] text-ink-faint @[260px]:flex-row @[260px]:items-center @[260px]:justify-between @[260px]:gap-2">
-                <span class="w-full truncate @[260px]:w-auto">{{ dirOnly(step.file.path) || '.' }}</span>
-                <div class="flex w-full shrink-0 items-center justify-between gap-1 @[260px]:w-auto @[260px]:justify-end">
-                  <div
-                    class="hidden items-center gap-0.5 group-hover:flex group-focus-within:flex"
-                    @click.stop
-                  >
-                    <GripVertical
-                      class="h-2.5 w-2.5 cursor-grab text-ink-faint"
-                      title="Drag to reorder"
-                    />
-                    <button
-                      type="button"
-                      :title="review.pinnedPaths.has(step.file.path) ? 'Unpin step' : 'Pin step to top'"
-                      class="rounded p-0.5 transition-colors hover:bg-canvas-elevated"
-                      :class="review.pinnedPaths.has(step.file.path) ? 'text-terra-text' : 'text-ink-faint hover:text-ink'"
-                      @click.stop="review.togglePinStep(step.file.path)"
-                    >
-                      <Pin class="h-2.5 w-2.5" />
-                    </button>
-                    <button
-                      v-if="step.stepIndex > 0"
-                      type="button"
-                      title="Move up"
-                      class="rounded p-0.5 text-ink-faint transition-colors hover:bg-canvas-elevated hover:text-ink"
-                      @click.stop="review.moveStep(step.file.path, -1)"
-                    >
-                      <ArrowUp class="h-2.5 w-2.5" />
-                    </button>
-                    <button
-                      v-if="step.stepIndex < review.tourSteps.length - 1"
-                      type="button"
-                      title="Move down"
-                      class="rounded p-0.5 text-ink-faint transition-colors hover:bg-canvas-elevated hover:text-ink"
-                      @click.stop="review.moveStep(step.file.path, 1)"
-                    >
-                      <ArrowDown class="h-2.5 w-2.5" />
-                    </button>
-                    <button
-                      type="button"
-                      title="Hide file from tour"
-                      class="rounded p-0.5 text-ink-faint transition-colors hover:bg-canvas-elevated hover:text-crimson-text"
-                      @click.stop="review.toggleHideStep(step.file.path)"
-                    >
-                      <EyeOff class="h-2.5 w-2.5" />
-                    </button>
-                  </div>
-                  <Pin
-                    v-if="review.pinnedPaths.has(step.file.path)"
-                    class="h-2.5 w-2.5 text-terra-text group-hover:hidden group-focus-within:hidden"
-                  />
-                  <span class="font-mono">
-                    <span class="text-pine-text">+{{ step.file.additions }}</span>
-                    <span class="mx-0.5 text-ink-faint">/</span>
-                    <span class="text-crimson-text">-{{ step.file.deletions }}</span>
-                  </span>
-                </div>
-              </div>
-            </div>
-          </div>
+          />
         </div>
       </div>
 
@@ -973,7 +858,7 @@ function dirOnly(path: string): string {
         v-if="review.hiddenPaths.size > 0 || review.customOrderPaths.length > 0 || review.pinnedPaths.size > 0"
         class="border-t border-border-muted bg-canvas text-[11px] text-ink-muted"
       >
-        <div class="flex flex-col items-start gap-1.5 px-3 py-2 @[260px]:flex-row @[260px]:items-center @[260px]:justify-between">
+        <div class="flex items-center justify-between gap-2 px-3 py-2">
           <button
             v-if="review.hiddenPaths.size > 0"
             type="button"
