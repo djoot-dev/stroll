@@ -84,8 +84,6 @@ function isOpeningStackNode(node: PRStackCandidate): boolean {
 }
 const collapsedLayers = ref<Set<ArchitecturalLayer>>(new Set())
 const showHiddenList = ref(false)
-const draggedPath = ref<string | null>(null)
-const dragOverPath = ref<string | null>(null)
 
 // --- Options Popover ------------------------------------------------------
 function handleOptionsPointerDown(e: PointerEvent) {
@@ -322,36 +320,6 @@ watch(
     }
   },
 )
-
-function onStepDragStart(e: DragEvent, path: string) {
-  if (groupByLayer.value) return
-  draggedPath.value = path
-  if (e.dataTransfer) {
-    e.dataTransfer.effectAllowed = 'move'
-    e.dataTransfer.setData('text/plain', path)
-  }
-}
-
-function onStepDragOver(e: DragEvent, path: string) {
-  if (groupByLayer.value || !draggedPath.value || draggedPath.value === path) return
-  e.preventDefault()
-  if (e.dataTransfer) e.dataTransfer.dropEffect = 'move'
-  dragOverPath.value = path
-}
-
-function onStepDrop(e: DragEvent, targetPath: string) {
-  e.preventDefault()
-  const sourcePath = draggedPath.value
-  draggedPath.value = null
-  dragOverPath.value = null
-  if (!sourcePath || sourcePath === targetPath || groupByLayer.value) return
-  review.reorderStep(sourcePath, targetPath)
-}
-
-function onStepDragEnd() {
-  draggedPath.value = null
-  dragOverPath.value = null
-}
 
 function resetSidebarFilters() {
   statusFilter.value = 'all'
@@ -817,7 +785,7 @@ function handleHideGenerated() {
           </div>
         </div>
 
-        <!-- Flat Connected Stepping-Stone Trail (supports drag-and-drop) -->
+        <!-- Flat Connected Stepping-Stone Trail -->
         <div v-else class="relative space-y-1">
           <!-- Subtle vertical trail rail connecting the stepping stones -->
           <div
@@ -835,20 +803,13 @@ function handleHideGenerated() {
             :updated-since-last-review="isUpdatedSinceLastReview(step.file.path)"
             :unresolved-count="unresolvedCountForFile(step.file.path)"
             :comment-count="draftCountForFile(step.file.path)"
-            draggable
             :can-move-up="step.stepIndex > 0"
             :can-move-down="step.stepIndex < review.tourSteps.length - 1"
-            :is-dragged="draggedPath === step.file.path"
-            :is-drag-over="dragOverPath === step.file.path"
             @select="review.goToStep(step.stepIndex)"
             @toggle-pin="review.togglePinStep(step.file.path)"
             @move-up="review.moveStep(step.file.path, -1)"
             @move-down="review.moveStep(step.file.path, 1)"
             @toggle-hide="review.toggleHideStep(step.file.path)"
-            @dragstart="onStepDragStart($event, step.file.path)"
-            @dragover="onStepDragOver($event, step.file.path)"
-            @drop="onStepDrop($event, step.file.path)"
-            @dragend="onStepDragEnd"
           />
         </div>
       </div>
