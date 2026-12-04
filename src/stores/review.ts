@@ -814,7 +814,12 @@ export const useReviewStore = defineStore('review', () => {
       await openExternalUrl(node.url)
       return true
     }
-    return loadPRByRepo(node.owner, node.repo, node.number)
+    const key = `${node.owner}/${node.repo}#${node.number}`
+    if (key === prKey.value && screen.value === 'review') {
+      return true
+    }
+    persistReadingPosition()
+    return loadPRByRepo(node.owner, node.repo, node.number, { preferCache: true })
   }
 
   /**

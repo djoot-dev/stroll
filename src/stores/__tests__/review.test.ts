@@ -590,6 +590,66 @@ describe('useReviewStore refreshCurrentPR and PR overview comments', () => {
     expect(store.pr?.number).toBe(11)
   })
 
+  it('openStackPR uses cached PR data instead of triggering a full load', async () => {
+    fetchPullRequestMock.mockReset()
+    diskPRCacheMap.clear()
+    loadDiskPRCacheMock.mockClear()
+
+    const auth = useAuthStore()
+    auth.pat = 'ghp_test_token'
+
+    const pr10 = makePR({ id: 'pr_10', owner: 'acme', repo: 'stroll', number: 10, isMock: false })
+    const pr11 = makePR({ id: 'pr_11', owner: 'acme', repo: 'stroll', number: 11, isMock: false })
+    fetchPullRequestMock.mockResolvedValueOnce(pr10).mockResolvedValueOnce(pr11)
+
+    const store = useReviewStore()
+    await store.loadPRByRepo('acme', 'stroll', 10)
+    await store.loadPRByRepo('acme', 'stroll', 11)
+    expect(fetchPullRequestMock).toHaveBeenCalledTimes(2)
+
+    const node10 = {
+      owner: 'acme',
+      repo: 'stroll',
+      number: 10,
+      title: 'Part 1',
+      url: 'https://github.com/acme/stroll/pull/10',
+      state: 'OPEN' as const,
+      isDraft: false,
+      baseRefName: 'main',
+      headRefName: 'feat/part-1',
+      isCrossRepository: false,
+      reviewDecision: null,
+      ciState: 'SUCCESS' as const,
+      isCurrent: false,
+      children: [],
+    }
+    const node11 = { ...node10, number: 11, title: 'Part 2', url: 'https://github.com/acme/stroll/pull/11' }
+
+    // Switching back to #10 via openStackPR should hit in-memory cache
+    const opened10 = await store.openStackPR(node10)
+    expect(opened10).toBe(true)
+    expect(store.pr?.number).toBe(10)
+    expect(fetchPullRequestMock).toHaveBeenCalledTimes(2)
+
+    // Clicking the already-active #10 should be a no-op
+    const openedSame = await store.openStackPR(node10)
+    expect(openedSame).toBe(true)
+    expect(fetchPullRequestMock).toHaveBeenCalledTimes(2)
+
+    // Cold restart (empty in-memory prCache): openStackPR should hit disk cache
+    setActivePinia(createPinia())
+    useAuthStore().pat = 'ghp_test_token'
+    const freshStore = useReviewStore()
+    await freshStore.loadPRByRepo('acme', 'stroll', 10, { preferCache: true })
+    expect(fetchPullRequestMock).toHaveBeenCalledTimes(2)
+
+    const opened11FromDisk = await freshStore.openStackPR(node11)
+    expect(opened11FromDisk).toBe(true)
+    expect(freshStore.pr?.number).toBe(11)
+    expect(loadDiskPRCacheMock).toHaveBeenCalledWith('acme', 'stroll', 11)
+    expect(fetchPullRequestMock).toHaveBeenCalledTimes(2)
+  })
+
   it('clears stale prStack when switching to a PR in another repo whose stack fetch fails', async () => {
     const auth = useAuthStore()
     auth.pat = 'ghp_test_token'
