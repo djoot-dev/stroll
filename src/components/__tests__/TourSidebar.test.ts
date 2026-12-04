@@ -11,6 +11,8 @@ import { useReviewStore } from '@/stores/review'
 import type { PullRequestData } from '@/types/pr'
 import TourSidebar from '../TourSidebar.vue'
 import tourSidebarSource from '../TourSidebar.vue?raw'
+import TourStepItem from '../TourStepItem.vue'
+import tourStepItemSource from '../TourStepItem.vue?raw'
 import SelectDropdown from '../SelectDropdown.vue'
 import selectDropdownSource from '../SelectDropdown.vue?raw'
 
@@ -97,12 +99,18 @@ const ClientSelectDropdown = compileClientSFC(
   'SelectDropdown.vue',
 )
 
+const ClientTourStepItem = compileClientSFC(
+  TourStepItem as Vue.ComponentOptions,
+  tourStepItemSource,
+  'TourStepItem.vue',
+)
+
 function buildClientTourSidebar() {
   return compileClientSFC(
     TourSidebar as Vue.ComponentOptions,
     tourSidebarSource,
     'TourSidebar.vue',
-    { SelectDropdown: ClientSelectDropdown },
+    { SelectDropdown: ClientSelectDropdown, TourStepItem: ClientTourStepItem },
   )
 }
 
@@ -529,6 +537,112 @@ describe('TourSidebar stack navigation', () => {
         n.props.title.startsWith('Base branch:'),
     )
     expect(hiddenBaseRow).toHaveLength(0)
+
+    app.unmount()
+  })
+
+  it('renders dedicated head branch line and separate target branch row only for non-default base', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+
+    const review = useReviewStore()
+    const pr = makePR({
+      headRefName: 'feat/very-long-branch-name-for-tour-sidebar',
+      baseRefName: 'main',
+    })
+    review.pr = pr
+
+    const root: MockNode = { type: 'root', props: {}, children: [] }
+    const app = createApp(ClientTourSidebar)
+    app.provide(ssrContextKey, { modules: new Set() })
+    app.use(pinia)
+    app.mount(root)
+    await nextTick()
+
+    const headRow = findNodes(
+      root,
+      (n) =>
+        n.type === 'div' &&
+        n.props.title === 'feat/very-long-branch-name-for-tour-sidebar → main',
+    )[0]
+    expect(headRow).toBeDefined()
+    expect(collectText(headRow)).toContain('feat/very-long-branch-name-for-tour-sidebar')
+
+    expect(
+      findNodes(
+        root,
+        (n) =>
+          typeof n.props.title === 'string' && n.props.title.startsWith('Target branch:'),
+      ),
+    ).toHaveLength(0)
+
+    review.pr!.baseRefName = 'release/v2.4'
+    await nextTick()
+
+    const targetRow = findNodes(
+      root,
+      (n) => n.type === 'div' && n.props.title === 'Target branch: release/v2.4',
+    )[0]
+    expect(targetRow).toBeDefined()
+    expect(collectText(targetRow)).toContain('release/v2.4')
+
+    app.unmount()
+  })
+
+  it('renders step items with full-path tooltips and supports Options popover actions', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+
+    const review = useReviewStore()
+    const pr = makePR()
+    pr.files.push({
+      path: 'bun.lock',
+      status: 'modified',
+      language: 'text',
+      additions: 10,
+      deletions: 2,
+      patch: '@@ -1 +1 @@\n-a\n+b',
+      baseContent: null,
+      headContent: null,
+    })
+    review.pr = pr
+    const hideGenSpy = vi.spyOn(review, 'hideGeneratedSteps')
+
+    const root: MockNode = { type: 'root', props: {}, children: [] }
+    const app = createApp(ClientTourSidebar)
+    app.provide(ssrContextKey, { modules: new Set() })
+    app.use(pinia)
+    app.mount(root)
+    await nextTick()
+
+    const firstStep = review.tourSteps[0]
+    const stepNode = findNodes(
+      root,
+      (n) =>
+        n.props['data-step-index'] === firstStep.stepIndex &&
+        n.props.title === firstStep.file.path,
+    )[0]
+    expect(stepNode).toBeDefined()
+
+    const optionsBtn = findNodes(
+      root,
+      (n) => n.type === 'button' && n.props['aria-haspopup'] === 'menu',
+    )[0]
+    expect(optionsBtn).toBeDefined()
+
+    ;(optionsBtn.props.onClick as () => void)()
+    await nextTick()
+
+    const menu = findNodes(root, (n) => n.props.role === 'menu')[0]
+    expect(menu).toBeDefined()
+
+    const hideGenBtn = findNodes(
+      menu,
+      (n) => n.type === 'button' && collectText(n).includes('Hide generated & lockfiles'),
+    )[0]
+    expect(hideGenBtn).toBeDefined()
+    ;(hideGenBtn.props.onClick as () => void)()
+    expect(hideGenSpy).toHaveBeenCalledTimes(1)
 
     app.unmount()
   })
