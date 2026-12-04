@@ -255,7 +255,15 @@ export function buildDiffSegments(file: PRFile, options?: BuildDiffOptions): Dif
   let prevOldEnd = 0
 
   hunks.forEach((hunk, idx) => {
-    const targetStart = isDeleted ? hunk.oldStart : hunk.newStart
+    const actualNewCount = hunk.lines.filter((l) => l.type !== 'del').length
+    const actualOldCount = hunk.lines.filter((l) => l.type !== 'add').length
+    const targetStart = isDeleted
+      ? actualOldCount > 0
+        ? hunk.oldStart
+        : hunk.oldStart + 1
+      : actualNewCount > 0
+        ? hunk.newStart
+        : hunk.newStart + 1
     const gapStart = prevNewEnd + 1
     const gapEnd = targetStart - 1
 
@@ -293,9 +301,14 @@ export function buildDiffSegments(file: PRFile, options?: BuildDiffOptions): Dif
     })
 
     prevNewEnd = isDeleted
-      ? hunk.oldStart + hunk.oldCount - 1
-      : hunk.newStart + hunk.newCount - 1
-    prevOldEnd = hunk.oldStart + hunk.oldCount - 1
+      ? actualOldCount > 0
+        ? hunk.oldStart + actualOldCount - 1
+        : hunk.oldStart
+      : actualNewCount > 0
+        ? hunk.newStart + actualNewCount - 1
+        : hunk.newStart
+    prevOldEnd =
+      actualOldCount > 0 ? hunk.oldStart + actualOldCount - 1 : hunk.oldStart
   })
 
   if (sourceLines.length > 0 && prevNewEnd < sourceLines.length) {

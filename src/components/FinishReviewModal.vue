@@ -96,7 +96,12 @@ async function hydrateDraftAndTemplates() {
     loadReviewTemplates(),
   ])
   customTemplates.value = templates
-  if (draft) {
+  const isStaleTriggerDraft =
+    draft && !draft.savedExplicitly && (draft.body.trim() === '@' || draft.body.trim() === '#')
+  if (isStaleTriggerDraft && review.prKey) {
+    void saveReviewSummaryDraft(review.prKey, null)
+  }
+  if (draft && !isStaleTriggerDraft) {
     summary.value = draft.body
     selectedEvent.value = draft.event
   } else {
@@ -123,11 +128,6 @@ watch(
       editingDraftError.value = null
       summaryPreviewMode.value = false
       void hydrateDraftAndTemplates()
-    } else if (review.prKey) {
-      void saveReviewSummaryDraft(review.prKey, {
-        body: summary.value,
-        event: selectedEvent.value,
-      })
     }
   },
 )
@@ -207,6 +207,7 @@ async function handleSaveDraftAndClose() {
     await saveReviewSummaryDraft(review.prKey, {
       body: summary.value,
       event: selectedEvent.value,
+      savedExplicitly: true,
     })
   }
   review.showFinishModal = false
