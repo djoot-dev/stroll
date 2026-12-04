@@ -661,12 +661,12 @@ const delayMs = computeBackoffMs(attempt, {
     {
       path: 'db/migrations/004_webhook_deliveries.sql',
       status: 'added',
-      additions: 15,
+      additions: 16,
       deletions: 0,
       language: 'sql',
       baseContent: null,
       headContent: MIGRATION_HEAD,
-      patch: `@@ -0,0 +1,15 @@
+      patch: `@@ -0,0 +1,16 @@
 +-- Migration: add webhook_deliveries table for retryable delivery tracking
 +CREATE TABLE IF NOT EXISTS webhook_deliveries (
 +  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -687,12 +687,12 @@ const delayMs = computeBackoffMs(attempt, {
     {
       path: 'src/components/WebhookEndpointCard.vue',
       status: 'modified',
-      additions: 22,
-      deletions: 4,
+      additions: 28,
+      deletions: 3,
       language: 'vue',
       baseContent: SETTINGS_VUE_BASE,
       headContent: SETTINGS_VUE_HEAD,
-      patch: `@@ -1,14 +1,32 @@
+      patch: `@@ -1,14 +1,39 @@
  <script setup lang="ts">
 +import { ref } from 'vue'
  import type { WebhookEndpoint } from '../types/webhook'
@@ -739,12 +739,12 @@ const delayMs = computeBackoffMs(attempt, {
     {
       path: 'src/services/rateLimiter.ts',
       status: 'added',
-      additions: 39,
+      additions: 41,
       deletions: 0,
       language: 'typescript',
       baseContent: null,
       headContent: RATE_LIMITER_HEAD,
-      patch: `@@ -0,0 +1,39 @@
+      patch: `@@ -0,0 +1,41 @@
 +import type { WebhookEndpoint } from '../types/webhook'
 +
 +interface BucketState {
@@ -790,12 +790,12 @@ const delayMs = computeBackoffMs(attempt, {
     {
       path: 'src/services/webhookDispatcher.ts',
       status: 'modified',
-      additions: 73,
+      additions: 81,
       deletions: 12,
       language: 'typescript',
       baseContent: DISPATCHER_BASE,
       headContent: DISPATCHER_HEAD,
-      patch: `@@ -1,17 +1,78 @@
+      patch: `@@ -1,18 +1,87 @@
 -import type { WebhookEndpoint, WebhookEventPayload } from '../types/webhook'
 +import type {
 +  RetryPolicy,
@@ -899,12 +899,12 @@ const delayMs = computeBackoffMs(attempt, {
     {
       path: 'src/tests/webhookDispatcher.test.ts',
       status: 'added',
-      additions: 40,
+      additions: 39,
       deletions: 0,
       language: 'typescript',
       baseContent: null,
       headContent: DISPATCHER_TEST_HEAD,
-      patch: `@@ -0,0 +1,40 @@
+      patch: `@@ -0,0 +1,39 @@
 +import { describe, expect, it } from 'vitest'
 +import { EndpointRateLimiter } from '../services/rateLimiter'
 +import { computeBackoffMs, WebhookDispatcher } from '../services/webhookDispatcher'
@@ -948,12 +948,12 @@ const delayMs = computeBackoffMs(attempt, {
     {
       path: 'src/types/webhook.ts',
       status: 'modified',
-      additions: 29,
+      additions: 26,
       deletions: 6,
       language: 'typescript',
       baseContent: TYPES_BASE,
       headContent: TYPES_HEAD,
-      patch: `@@ -1,15 +1,38 @@
+      patch: `@@ -1,15 +1,35 @@
 -export type WebhookEventType = 'invoice.paid' | 'subscription.updated'
 +export type WebhookEventType =
 +  | 'invoice.paid'

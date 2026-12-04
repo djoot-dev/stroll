@@ -174,6 +174,7 @@ export type ExternalEditorPreset = 'vscode' | 'cursor' | 'zed' | 'custom'
 export interface ReviewSummaryDraft {
   body: string
   event: ReviewEvent
+  savedExplicitly?: boolean
 }
 
 export interface ReviewTemplate {

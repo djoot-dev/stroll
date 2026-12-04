@@ -2017,4 +2017,54 @@ describe('useReviewStore incremental re-review (since last review)', () => {
     expect(store.prKey).toBe('acme/stroll#202')
     expect(store.refreshError).toBeNull()
   })
+
+  it('toggles thread resolved state locally in Demo Mode without requiring a PAT', async () => {
+    const auth = useAuthStore()
+    auth.pat = ''
+    const store = useReviewStore()
+    await store.loadMockPR()
+
+    const docsThread = store.pr?.threads.find((t) => t.path === 'docs/webhooks.md')
+    expect(docsThread).toBeDefined()
+    expect(docsThread!.isResolved).toBe(false)
+
+    await store.toggleThreadResolved(docsThread!.id)
+    expect(docsThread!.isResolved).toBe(true)
+
+    await store.toggleThreadResolved(docsThread!.id)
+    expect(docsThread!.isResolved).toBe(false)
+  })
+
+  it('throws a clear error when toggling thread resolved on a non-mock PR without a PAT', async () => {
+    const auth = useAuthStore()
+    auth.pat = ''
+    const store = useReviewStore()
+    const pr = makePR({
+      isMock: false,
+      threads: [
+        {
+          id: 'thread-1',
+          path: 'src/a.ts',
+          line: 10,
+          side: 'RIGHT',
+          isResolved: false,
+          isOutdated: false,
+          comments: [
+            {
+              id: 'c-1',
+              author: { login: 'alice', avatarUrl: '' },
+              body: 'Nit',
+              createdAt: '2026-01-01T00:00:00Z',
+            },
+          ],
+        },
+      ],
+    })
+    store.pr = pr
+
+    await expect(store.toggleThreadResolved('thread-1')).rejects.toThrow(
+      'GitHub PAT is required to resolve a review thread.',
+    )
+    expect(pr.threads[0].isResolved).toBe(false)
+  })
 })
