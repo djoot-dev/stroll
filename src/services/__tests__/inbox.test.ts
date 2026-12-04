@@ -2,11 +2,13 @@ import { describe, expect, it } from 'vitest'
 import { MOCK_PR } from '@/data/mockPR'
 import type { PRSummary, RecentPRItem } from '@/types/pr'
 import {
+  ciStatusMeta,
   diffNewPRs,
   extractInboxRepos,
   filterAndSortInboxPRs,
   formatLocalProgressBadge,
   formatResumePositionLabel,
+  getLocalProgressDisplay,
   recordRecentPR,
   removeRecentPR,
   summarizePullRequest,
@@ -232,5 +234,43 @@ describe('recent/pinned PRs & local progress formatting', () => {
         updatedAt: '2026-11-30T20:00:00Z',
       }),
     ).toBe('Resume README.md')
+  })
+
+  it('combines draft, review, and resume labels in getLocalProgressDisplay', () => {
+    expect(getLocalProgressDisplay(undefined, 6)).toEqual({
+      draftLabel: null,
+      reviewLabel: null,
+      resumeLabel: null,
+    })
+
+    expect(
+      getLocalProgressDisplay(
+        {
+          draftCount: 2,
+          reviewedCount: 3,
+          readingPosition: {
+            activeView: 'step',
+            filePath: 'src/services/inbox.ts',
+            stepIndex: 1,
+            totalSteps: 6,
+            updatedAt: '2026-12-01T10:00:00Z',
+          },
+        },
+        6,
+      ),
+    ).toEqual({
+      draftLabel: '2 drafts',
+      reviewLabel: '3/6 files reviewed',
+      resumeLabel: 'Step 2/6 · inbox.ts',
+    })
+  })
+
+  it('maps CI rollup states to status metadata', () => {
+    expect(ciStatusMeta('SUCCESS')?.kind).toBe('success')
+    expect(ciStatusMeta('FAILURE')?.kind).toBe('failure')
+    expect(ciStatusMeta('ERROR')?.kind).toBe('failure')
+    expect(ciStatusMeta('PENDING')?.kind).toBe('pending')
+    expect(ciStatusMeta('EXPECTED')?.kind).toBe('pending')
+    expect(ciStatusMeta(null)).toBeNull()
   })
 })

@@ -1,25 +1,35 @@
 <script setup lang="ts">
 import {
   ArrowUpRight,
+  Bookmark,
   Check,
+  CheckCheck,
+  CheckCircle2,
+  Clock,
   ExternalLink,
   GitPullRequest,
   Inbox,
+  MessageSquare,
+  PenLine,
   Plus,
   RefreshCw,
   Search,
   X,
+  XCircle,
 } from '@lucide/vue'
 import { computed, ref, watch } from 'vue'
 import {
-  formatLocalProgressBadge,
-  formatResumePositionLabel,
+  ciStatusMeta,
+  formatRelativeTime,
+  getLocalProgressDisplay,
   prRefKey,
 } from '@/services/inbox'
+import { annotateInboxStacks } from '@/services/prStack'
+import { getReviewDecisionDisplay } from '@/services/reviewDecision'
 import { loadAllPRProgress } from '@/services/storage'
 import { PR_FILTER_OPTIONS, useAuthStore } from '@/stores/auth'
 import { useReviewStore } from '@/stores/review'
-import type { PRLocalProgress, PRSummary } from '@/types/pr'
+import type { PRLocalProgress, PRReviewDecision, PRSummary } from '@/types/pr'
 
 const auth = useAuthStore()
 const review = useReviewStore()
@@ -46,6 +56,8 @@ const sourcePRs = computed<PRSummary[]>(() => {
   return review.recentPRs.map((item) => item.summary)
 })
 
+const inboxStacks = computed(() => annotateInboxStacks(sourcePRs.value))
+
 const filteredPRs = computed(() => {
   const q = searchQuery.value.trim().toLowerCase()
   return sourcePRs.value.filter((pr) => {
@@ -63,23 +75,17 @@ const filteredPRs = computed(() => {
   })
 })
 
-function formatRelativeTime(iso: string): string {
-  const diffMs = Date.now() - new Date(iso).getTime()
-  const mins = Math.max(1, Math.floor(diffMs / 60000))
-  if (mins < 60) return `${mins}m ago`
-  const hours = Math.floor(mins / 60)
-  if (hours < 24) return `${hours}h ago`
-  return `${Math.floor(hours / 24)}d ago`
+function reviewDecisionMeta(decision: PRReviewDecision, authorLogin?: string | null) {
+  return getReviewDecisionDisplay(decision, authorLogin, auth.viewer?.login)
 }
 
-function progressLabelFor(pr: PRSummary): string | null {
-  const prog = prProgress.value[prRefKey(pr)]
-  if (!prog) return null
-  if (prog.readingPosition) {
-    return formatResumePositionLabel(prog.readingPosition)
-  }
-  const badge = formatLocalProgressBadge(prog, pr.changedFiles)
-  return [badge.reviewLabel, badge.draftLabel].filter(Boolean).join(' · ') || null
+function localProgressFor(pr: PRSummary) {
+  return getLocalProgressDisplay(prProgress.value[prRefKey(pr)], pr.changedFiles)
+}
+
+function hasLocalProgress(pr: PRSummary): boolean {
+  const p = localProgressFor(pr)
+  return Boolean(p.draftLabel || p.reviewLabel || p.resumeLabel)
 }
 
 async function handleOpenPR(pr: PRSummary) {
@@ -121,19 +127,14 @@ function handleOpenLoader() {
     >
       <!-- Header -->
       <div class="flex items-center justify-between gap-2 border-b border-border-muted px-4 py-3">
-        <div class="min-w-0">
-          <div class="flex items-center gap-2">
-            <Inbox class="h-4 w-4 text-terra" />
-            <h2 class="text-sm font-semibold text-ink">Inbox Peek</h2>
-            <span
-              class="rounded-full bg-canvas-elevated px-2 py-0.5 font-mono text-[10px] font-medium text-ink-muted"
-            >
-              {{ sourcePRs.length }}
-            </span>
-          </div>
-          <p class="mt-0.5 text-[11px] text-ink-muted">
-            Triage PRs without leaving your current review
-          </p>
+        <div class="flex min-w-0 items-center gap-2">
+          <Inbox class="h-4 w-4 shrink-0 text-terra" />
+          <h2 class="truncate text-sm font-semibold text-ink">Inbox Peek</h2>
+          <span
+            class="shrink-0 rounded-full bg-canvas-elevated px-2 py-0.5 font-mono text-[10px] font-medium text-ink-muted"
+          >
+            {{ sourcePRs.length }}
+          </span>
         </div>
 
         <div class="flex shrink-0 items-center gap-1">
@@ -275,17 +276,66 @@ function handleOpenLoader() {
             <div class="flex min-w-0 items-center gap-1.5">
               <span class="font-mono font-semibold text-terra-text">#{{ pr.number }}</span>
               <span class="truncate text-ink-muted">{{ pr.owner }}/{{ pr.repo }}</span>
-              <span
-                v-if="pr.isDraft"
-                class="rounded border border-border bg-canvas-elevated px-1.5 py-0.2 text-[10px] text-ink-muted"
-              >
-                Draft
-              </span>
             </div>
             <span class="shrink-0 text-ink-faint">{{ formatRelativeTime(pr.updatedAt) }}</span>
           </div>
 
-          <div class="mt-1 line-clamp-2 text-xs font-semibold text-ink">
+          <!-- Triage status badges (Draft, review decision, CI, comments, stack) -->
+          <div
+            v-if="
+              pr.isDraft ||
+              reviewDecisionMeta(pr.reviewDecision, pr.author.login) ||
+              ciStatusMeta(pr.ciState) ||
+              pr.totalCommentsCount > 0 ||
+              inboxStacks.get(prRefKey(pr))
+            "
+            class="mt-1.5 flex flex-wrap items-center gap-1.5"
+          >
+            <span
+              v-if="pr.isDraft"
+              class="rounded-full border border-border bg-canvas-elevated px-1.5 py-0.5 text-[10px] font-medium text-ink-muted"
+            >
+              Draft
+            </span>
+
+            <span
+              v-if="reviewDecisionMeta(pr.reviewDecision, pr.author.login)"
+              class="rounded-full border px-1.5 py-0.5 text-[10px] font-medium"
+              :class="reviewDecisionMeta(pr.reviewDecision, pr.author.login)!.badgeClass"
+            >
+              {{ reviewDecisionMeta(pr.reviewDecision, pr.author.login)!.label }}
+            </span>
+
+            <span
+              v-if="ciStatusMeta(pr.ciState)"
+              class="inline-flex items-center"
+              :class="ciStatusMeta(pr.ciState)!.dotClass"
+              :title="ciStatusMeta(pr.ciState)!.label"
+            >
+              <CheckCircle2 v-if="ciStatusMeta(pr.ciState)!.kind === 'success'" class="h-3.5 w-3.5" />
+              <XCircle v-else-if="ciStatusMeta(pr.ciState)!.kind === 'failure'" class="h-3.5 w-3.5" />
+              <Clock v-else class="h-3.5 w-3.5" />
+            </span>
+
+            <span
+              v-if="pr.totalCommentsCount > 0"
+              class="inline-flex items-center gap-0.5 text-[11px] text-ink-muted"
+              :title="`${pr.totalCommentsCount} comment${pr.totalCommentsCount === 1 ? '' : 's'}`"
+            >
+              <MessageSquare class="h-3 w-3 text-ink-faint" />
+              <span>{{ pr.totalCommentsCount }}</span>
+            </span>
+
+            <span
+              v-if="inboxStacks.get(prRefKey(pr))"
+              class="inline-flex items-center gap-1 rounded-full border border-terra-border/60 bg-terra-soft/60 px-1.5 py-0.5 font-mono text-[10px] font-medium text-terra-text"
+              :title="`Part of a ${inboxStacks.get(prRefKey(pr))!.total}-PR stack`"
+            >
+              stack {{ inboxStacks.get(prRefKey(pr))!.position }}/{{ inboxStacks.get(prRefKey(pr))!.total }}
+            </span>
+          </div>
+
+          <div class="mt-1.5 line-clamp-2 text-xs font-semibold text-ink">
             {{ pr.title }}
           </div>
 
@@ -297,9 +347,39 @@ function handleOpenLoader() {
             <span class="font-mono text-crimson-text">-{{ pr.deletions }}</span>
           </div>
 
+          <!-- Local progress pills (unsent drafts, reviewed files, resume position) -->
+          <div v-if="hasLocalProgress(pr)" class="mt-2 flex flex-wrap items-center gap-1.5">
+            <span
+              v-if="localProgressFor(pr).draftLabel"
+              class="inline-flex items-center gap-1 rounded-full border border-ochre-border bg-ochre-soft px-1.5 py-0.5 text-[10px] font-medium text-ochre-text"
+              title="Unsent local draft comments"
+            >
+              <PenLine class="h-2.5 w-2.5" />
+              <span>{{ localProgressFor(pr).draftLabel }}</span>
+            </span>
+
+            <span
+              v-if="localProgressFor(pr).reviewLabel"
+              class="inline-flex items-center gap-1 rounded-full border border-pine-border bg-pine-soft px-1.5 py-0.5 text-[10px] font-medium text-pine-text"
+              title="Local review progress"
+            >
+              <CheckCheck class="h-2.5 w-2.5" />
+              <span>{{ localProgressFor(pr).reviewLabel }}</span>
+            </span>
+
+            <span
+              v-if="localProgressFor(pr).resumeLabel"
+              class="inline-flex items-center gap-1 rounded-full border border-terra-border bg-terra-soft/70 px-1.5 py-0.5 text-[10px] font-medium text-terra-text"
+              title="Saved reading position"
+            >
+              <Bookmark class="h-2.5 w-2.5" />
+              <span>{{ localProgressFor(pr).resumeLabel }}</span>
+            </span>
+          </div>
+
           <div class="mt-2.5 flex items-center justify-between gap-2">
             <span class="truncate text-[10px] text-ink-muted">
-              {{ progressLabelFor(pr) ?? 'Not started' }}
+              {{ hasLocalProgress(pr) ? '' : 'Not started' }}
             </span>
 
             <div class="flex shrink-0 items-center gap-1.5">
