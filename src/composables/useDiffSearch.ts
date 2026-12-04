@@ -62,6 +62,10 @@ interface SearchSession {
   generatedExpanded: boolean
   markdownPreview: boolean
   svgSource: boolean
+  userScrolled: boolean
+  isProgrammaticScroll: boolean
+  programmaticScrollTimer: ReturnType<typeof setTimeout> | null
+  cleanupListeners: () => void
 }
 
 /**
@@ -150,14 +154,36 @@ export function useDiffSearch(options: UseDiffSearchOptions) {
     }
   }
 
+  function markProgrammaticScroll(session: SearchSession, durationMs = 700) {
+    session.isProgrammaticScroll = true
+    if (session.programmaticScrollTimer) clearTimeout(session.programmaticScrollTimer)
+    session.programmaticScrollTimer = setTimeout(() => {
+      session.isProgrammaticScroll = false
+      session.programmaticScrollTimer = null
+    }, durationMs)
+  }
+
+  function clearSearchSession() {
+    if (!searchSession) return
+    if (searchSession.programmaticScrollTimer) {
+      clearTimeout(searchSession.programmaticScrollTimer)
+      searchSession.programmaticScrollTimer = null
+    }
+    searchSession.cleanupListeners()
+    searchSession = null
+  }
+
   async function revealActiveMatch() {
     const key = activeMatchKey.value
     if (!key || !searchSession) return
+    const session = searchSession
+    markProgrammaticScroll(session, 150)
     ensureLineRendered(key)
     await nextTick()
+    if (searchSession !== session) return
     const row = findLineRow(key)
     if (!row) return
-    const bounds = scrollerBounds(searchSession.scroller)
+    const bounds = scrollerBounds(session.scroller)
     const paletteBottom =
       document.querySelector('[data-diff-search-palette]')?.getBoundingClientRect().bottom ?? bounds.top
     let visibleTop = Math.max(bounds.top, paletteBottom) + 12
@@ -173,7 +199,10 @@ export function useDiffSearch(options: UseDiffSearchOptions) {
       visibleTop,
       visibleBottom,
     })
-    if (delta !== 0) searchSession.scroller.scrollBy({ top: delta, behavior: 'smooth' })
+    if (delta !== 0) {
+      markProgrammaticScroll(session, 700)
+      session.scroller.scrollBy({ top: delta, behavior: 'smooth' })
+    }
 
     if (!options.wrapLines()) {
       const matchEl = row.querySelector<HTMLElement>('[data-search-match]')
@@ -218,7 +247,12 @@ export function useDiffSearch(options: UseDiffSearchOptions) {
   function startFileSearchSession() {
     if (searchSession) return
     const scroller = getScrollParent(options.diffSurfaceRef.value)
-    searchSession = {
+    const scrollEventTarget: EventTarget | null =
+      typeof document !== 'undefined' &&
+      (scroller === document.scrollingElement || scroller === document.documentElement)
+        ? document
+        : scroller
+    const session: SearchSession = {
       scroller,
       scrollTop: scroller.scrollTop,
       anchorLineIdx: findAnchorLineIdx(scroller),
@@ -226,7 +260,47 @@ export function useDiffSearch(options: UseDiffSearchOptions) {
       generatedExpanded: options.isGeneratedExpanded.value,
       markdownPreview: options.showMarkdownPreview.value,
       svgSource: options.showSvgSource.value,
+      userScrolled: false,
+      isProgrammaticScroll: false,
+      programmaticScrollTimer: null,
+      cleanupListeners: () => {},
     }
+
+    const onUserInputScroll = () => {
+      session.isProgrammaticScroll = false
+      if (session.programmaticScrollTimer) {
+        clearTimeout(session.programmaticScrollTimer)
+        session.programmaticScrollTimer = null
+      }
+      session.userScrolled = true
+    }
+    const onScroll = () => {
+      if (!session.isProgrammaticScroll) {
+        session.userScrolled = true
+      }
+    }
+    const onScrollEnd = () => {
+      session.isProgrammaticScroll = false
+      if (session.programmaticScrollTimer) {
+        clearTimeout(session.programmaticScrollTimer)
+        session.programmaticScrollTimer = null
+      }
+    }
+
+    if (scrollEventTarget && typeof scrollEventTarget.addEventListener === 'function') {
+      scrollEventTarget.addEventListener('wheel', onUserInputScroll, { passive: true })
+      scrollEventTarget.addEventListener('touchmove', onUserInputScroll, { passive: true })
+      scrollEventTarget.addEventListener('scroll', onScroll, { passive: true })
+      scrollEventTarget.addEventListener('scrollend', onScrollEnd, { passive: true })
+      session.cleanupListeners = () => {
+        scrollEventTarget.removeEventListener('wheel', onUserInputScroll)
+        scrollEventTarget.removeEventListener('touchmove', onUserInputScroll)
+        scrollEventTarget.removeEventListener('scroll', onScroll)
+        scrollEventTarget.removeEventListener('scrollend', onScrollEnd)
+      }
+    }
+
+    searchSession = session
     if (lingerTimer) clearTimeout(lingerTimer)
     lingerMatchKey.value = null
   }
@@ -243,17 +317,20 @@ export function useDiffSearch(options: UseDiffSearchOptions) {
   /**
    * confirm: stay at the active match (briefly keep it highlighted).
    * dismiss: close where you are.
-   * cancel: undo every unfold/view switch and return to the original scroll position.
+   * cancel: undo every unfold/view switch and return to the original scroll position
+   *   (unless the user manually scrolled while search was open).
    */
   async function endFileSearchSession(mode: SearchCloseMode) {
     const session = searchSession
     if (!session) return
-    const keepKey = mode === 'cancel' ? null : (activeMatchKey.value ?? null)
+    const effectiveMode: SearchCloseMode =
+      mode === 'cancel' && session.userScrolled ? 'dismiss' : mode
+    const keepKey = effectiveMode === 'cancel' ? null : (activeMatchKey.value ?? null)
     const keepGap = keepKey ? gapIdByLineKey.value.get(keepKey) : undefined
     const keepRow = keepKey ? findLineRow(keepKey) : null
     const keepTopBefore = keepRow?.getBoundingClientRect().top ?? null
 
-    searchSession = null
+    clearSearchSession()
 
     const gaps = new Set(session.expandedGaps)
     if (keepGap) gaps.add(keepGap)
@@ -265,7 +342,7 @@ export function useDiffSearch(options: UseDiffSearchOptions) {
     }
 
     await nextTick()
-    if (mode === 'cancel') {
+    if (effectiveMode === 'cancel') {
       session.scroller.scrollTo({ top: session.scrollTop })
       return
     }
@@ -275,7 +352,7 @@ export function useDiffSearch(options: UseDiffSearchOptions) {
         session.scroller.scrollBy({ top: keepTopAfter - keepTopBefore })
       }
     }
-    if (mode === 'confirm' && keepKey) {
+    if (effectiveMode === 'confirm' && keepKey) {
       lingerMatchKey.value = keepKey
       lingerTimer = setTimeout(() => {
         lingerMatchKey.value = null
@@ -328,7 +405,7 @@ export function useDiffSearch(options: UseDiffSearchOptions) {
     options.filePath,
     () => {
       if (isFileSearchOpen.value) {
-        searchSession = null
+        clearSearchSession()
         search.close('dismiss')
       }
     },
@@ -337,7 +414,7 @@ export function useDiffSearch(options: UseDiffSearchOptions) {
   if (getCurrentInstance()) {
     onBeforeUnmount(() => {
       if (isFileSearchOpen.value) {
-        searchSession = null
+        clearSearchSession()
         search.close('dismiss')
       }
       search.setFileMatches([])
