@@ -1312,20 +1312,6 @@ describe('useReviewStore navigation and customization', () => {
     expect(store.hasUnreviewedSteps).toBe(false)
   })
 
-  it('reorderStep moves a step to the target position while preserving active file', async () => {
-    const store = useReviewStore()
-    await store.loadMockPR()
-    store.startTour()
-    const path0 = store.tourSteps[0].file.path
-    const path2 = store.tourSteps[2].file.path
-
-    store.goToStep(0)
-    store.reorderStep(path0, path2)
-
-    expect(store.tourSteps[2].file.path).toBe(path0)
-    expect(store.currentStep?.file.path).toBe(path0)
-  })
-
   it('hideGeneratedSteps hides generated files from the tour', async () => {
     const store = useReviewStore()
     await store.loadMockPR()

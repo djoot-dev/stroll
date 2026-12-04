@@ -4,7 +4,6 @@ import {
   ArrowUp,
   Check,
   EyeOff,
-  GripVertical,
   MessageSquare,
   Pin,
 } from '@lucide/vue'
@@ -20,22 +19,16 @@ withDefaults(
     updatedSinceLastReview?: boolean
     unresolvedCount?: number
     commentCount?: number
-    draggable?: boolean
     canMoveUp?: boolean
     canMoveDown?: boolean
-    isDragged?: boolean
-    isDragOver?: boolean
   }>(),
   {
     pinned: false,
     updatedSinceLastReview: false,
     unresolvedCount: 0,
     commentCount: 0,
-    draggable: false,
     canMoveUp: false,
     canMoveDown: false,
-    isDragged: false,
-    isDragOver: false,
   },
 )
 
@@ -45,10 +38,6 @@ const emit = defineEmits<{
   (e: 'move-up'): void
   (e: 'move-down'): void
   (e: 'toggle-hide'): void
-  (e: 'dragstart', event: DragEvent): void
-  (e: 'dragover', event: DragEvent): void
-  (e: 'drop', event: DragEvent): void
-  (e: 'dragend'): void
 }>()
 
 function fileNameOnly(path: string): string {
@@ -66,23 +55,16 @@ function dirOnly(path: string): string {
     :data-step-index="step.stepIndex"
     role="button"
     tabindex="0"
-    :draggable="draggable"
     :title="step.file.path"
     class="group relative flex w-full cursor-pointer items-start gap-2 rounded-xl border px-2 py-2 text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-terra"
-    :class="[
+    :class="
       active
         ? 'stroll-card border-terra-border bg-terra-soft'
-        : 'border-transparent hover:border-border-muted hover:bg-canvas-elevated/60',
-      isDragOver ? 'bg-terra-soft/40 ring-1 ring-terra-border' : '',
-      isDragged ? 'opacity-50' : '',
-    ]"
+        : 'border-transparent hover:border-border-muted hover:bg-canvas-elevated/60'
+    "
     @click="emit('select')"
     @keydown.enter.self.prevent="emit('select')"
     @keydown.space.self.prevent="emit('select')"
-    @dragstart="emit('dragstart', $event)"
-    @dragover="emit('dragover', $event)"
-    @drop="emit('drop', $event)"
-    @dragend="emit('dragend')"
   >
     <!-- Stepping-Stone Trail Node -->
     <span
@@ -178,11 +160,6 @@ function dirOnly(path: string): string {
             class="hidden items-center gap-0.5 group-hover:flex group-focus-within:flex"
             @click.stop
           >
-            <GripVertical
-              v-if="draggable"
-              class="h-2.5 w-2.5 cursor-grab text-ink-faint"
-              title="Drag to reorder"
-            />
             <button
               type="button"
               :title="pinned ? 'Unpin step' : 'Pin step to top'"

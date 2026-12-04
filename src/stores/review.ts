@@ -1288,20 +1288,6 @@ export const useReviewStore = defineStore('review', () => {
     restoreActiveStep(activePath)
   }
 
-  function reorderStep(fromPath: string, toPath: string): void {
-    if (fromPath === toPath) return
-    const activePath = currentStep.value?.file.path
-    const currentOrder = tourSteps.value.map((s) => s.file.path)
-    const fromIdx = currentOrder.indexOf(fromPath)
-    const toIdx = currentOrder.indexOf(toPath)
-    if (fromIdx < 0 || toIdx < 0) return
-    const next = [...currentOrder]
-    const [moved] = next.splice(fromIdx, 1)
-    next.splice(toIdx, 0, moved)
-    customOrderPaths.value = next
-    restoreActiveStep(activePath)
-  }
-
   function hideGeneratedSteps(): void {
     const generated = tourSteps.value.filter((s) => s.isGenerated).map((s) => s.file.path)
     if (generated.length === 0) return
@@ -2344,7 +2330,6 @@ export const useReviewStore = defineStore('review', () => {
     togglePinStep,
     toggleHideStep,
     moveStep,
-    reorderStep,
     hideGeneratedSteps,
     resetTourCustomization,
     addDraftComment,
