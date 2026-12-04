@@ -9,6 +9,7 @@
     background-color: var(--stroll-canvas);
     color: var(--stroll-ink);
     font-family: var(--font-sans);
+    overscroll-behavior: none;
   }
 
   /*
