@@ -394,7 +394,7 @@ onBeforeUnmount(() => {
     <div class="mt-3 border-t border-border/70 pt-2.5">
       <FileCommitsBar :path="step.file.path" :step-index="step.stepIndex">
         <template #actions>
-          <div class="ml-auto flex flex-wrap items-center gap-2">
+          <div class="ml-auto flex max-w-full shrink-0 flex-wrap items-center gap-2">
             <div class="font-mono text-xs">
               <span class="text-diff-add-text">+{{ step.file.additions }}</span>
               <span class="mx-1 text-ink-faint">/</span>

@@ -1394,7 +1394,7 @@ async function handleResetDefaults() {
                       v-model="repoInput"
                       type="text"
                       placeholder="owner/repo"
-                      class="rounded-xl border border-border bg-canvas-inset px-2.5 py-1.5 font-mono text-xs text-ink placeholder-ink-faint focus:border-terra focus:outline-none sm:w-40"
+                      class="rounded-xl border border-border bg-canvas-inset px-2.5 py-1.5 font-mono text-xs text-ink placeholder-ink-faint focus:border-terra focus:outline-none sm:w-56"
                     />
                     <div class="flex min-w-0 flex-1 gap-1.5">
                       <input

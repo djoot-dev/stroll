@@ -152,50 +152,22 @@ svg.animate-spin {
   animation: shimmer-slide 1.4s ease-in-out infinite;
 }
 
-/* Screen transitions (Splash -> Inbox -> Review -> Submitted) */
-.screen-fade-enter-active,
-.screen-fade-leave-active {
-  transition:
-    opacity 180ms cubic-bezier(0.16, 1, 0.3, 1),
-    transform 180ms cubic-bezier(0.16, 1, 0.3, 1);
-}
-
-.screen-fade-enter-from {
-  opacity: 0;
-  transform: translateY(6px);
-}
-
-.screen-fade-leave-to {
-  opacity: 0;
-  transform: translateY(-4px);
-}
-
-/* Directional Tour Step transitions */
+/* Directional Tour Step transitions (enter-only to avoid blank out-in flashes) */
 .step-next-enter-active,
-.step-next-leave-active,
-.step-prev-enter-active,
-.step-prev-leave-active {
+.step-prev-enter-active {
   transition:
-    opacity 150ms cubic-bezier(0.16, 1, 0.3, 1),
-    transform 150ms cubic-bezier(0.16, 1, 0.3, 1);
+    opacity 110ms cubic-bezier(0.16, 1, 0.3, 1),
+    transform 110ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .step-next-enter-from {
-  opacity: 0;
-  transform: translateX(16px);
-}
-.step-next-leave-to {
-  opacity: 0;
-  transform: translateX(-16px);
+  opacity: 0.92;
+  transform: translateX(10px);
 }
 
 .step-prev-enter-from {
-  opacity: 0;
-  transform: translateX(-16px);
-}
-.step-prev-leave-to {
-  opacity: 0;
-  transform: translateX(16px);
+  opacity: 0.92;
+  transform: translateX(-10px);
 }
 
 /* Modal backdrop + dialog pop */

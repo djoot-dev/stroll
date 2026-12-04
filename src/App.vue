@@ -464,28 +464,27 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <Transition name="screen-fade" mode="out-in">
-    <!-- 1. Splash Screen -->
-    <SplashScreen
-      v-if="review.screen === 'splash'"
-      key="splash"
-      :status-text="auth.initStatus"
-      :is-slow="isSlowStartup"
-      :error="startupError"
-      :is-retrying="isRetryingStartup"
-      @retry="retryStartup"
-      @open-settings="settings.openSettings('github')"
-      @continue="continueToInbox"
-    />
+  <!-- 1. Splash Screen -->
+  <SplashScreen
+    v-if="review.screen === 'splash'"
+    key="splash"
+    :status-text="auth.initStatus"
+    :is-slow="isSlowStartup"
+    :error="startupError"
+    :is-retrying="isRetryingStartup"
+    @retry="retryStartup"
+    @open-settings="settings.openSettings('github')"
+    @continue="continueToInbox"
+  />
 
-    <!-- 2. Centralized PRs Pending Your Review -->
-    <PRInboxView v-else-if="review.screen === 'inbox'" key="inbox" />
+  <!-- 2. Centralized PRs Pending Your Review -->
+  <PRInboxView v-else-if="review.screen === 'inbox'" key="inbox" />
 
-    <!-- 4. Short Non-Interactive Success Screen -->
-    <ReviewSubmittedView v-else-if="review.screen === 'submitted'" key="submitted" />
+  <!-- 4. Short Non-Interactive Success Screen -->
+  <ReviewSubmittedView v-else-if="review.screen === 'submitted'" key="submitted" />
 
-    <!-- 3. Guided PR Review Screen -->
-    <div v-else key="review" class="flex h-screen flex-col overflow-hidden bg-canvas text-ink">
+  <!-- 3. Guided PR Review Screen -->
+  <div v-else key="review" class="flex h-screen flex-col overflow-hidden bg-canvas text-ink">
       <TopBar v-if="!review.zenMode" @open-command-palette="showCommandPalette = true" />
       <InboxPeekDrawer v-if="!review.zenMode" />
 
@@ -557,7 +556,7 @@ onBeforeUnmount(() => {
           <PROverview v-if="review.pr && review.activeView === 'overview'" />
 
           <template v-else-if="review.currentStep">
-            <Transition :name="stepTransitionName" mode="out-in">
+            <Transition :name="stepTransitionName">
               <DiffViewer :key="review.currentStep.file.path" :step="review.currentStep" />
             </Transition>
 
@@ -608,6 +607,8 @@ onBeforeUnmount(() => {
             </button>
           </div>
         </main>
+
+        <div id="comment-pullout-host" class="contents" />
       </div>
 
       <KeyboardShortcutsBar
@@ -663,7 +664,6 @@ onBeforeUnmount(() => {
         </button>
       </div>
     </div>
-  </Transition>
 
   <!-- Update indicator for screens without the shortcuts footer -->
   <UpdateIndicator

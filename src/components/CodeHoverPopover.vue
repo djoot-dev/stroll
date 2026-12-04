@@ -281,7 +281,7 @@ function formatBlameDate(timestamp: number): string {
   return new Date(timestamp * 1000).toLocaleDateString()
 }
 
-const POPOVER_WIDTH = 460
+const POPOVER_WIDTH = 520
 const ESTIMATED_HEIGHT = 380
 
 const popoverEl = ref<HTMLElement | null>(null)
@@ -444,14 +444,17 @@ function splitFilePath(path: string): { dir: string; name: string } {
       <!-- Header -->
       <div
         v-if="info"
-        class="flex items-center justify-between gap-2 border-b border-border bg-canvas-elevated/60 px-3 py-2"
+        class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 border-b border-border bg-canvas-elevated/60 px-3 py-2"
       >
-        <div class="flex min-w-0 items-center gap-1.5">
+        <div class="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
           <FileCode2 class="h-3.5 w-3.5 shrink-0 text-terra" />
-          <span class="rounded-md bg-terra-soft px-1.5 py-0.5 font-mono text-[10px] font-semibold text-terra-text">
+          <span class="shrink-0 rounded-md bg-terra-soft px-1.5 py-0.5 font-mono text-[10px] font-semibold text-terra-text">
             {{ kindLabel }}
           </span>
-          <span class="truncate font-mono text-xs font-semibold text-ink">
+          <span
+            class="min-w-0 truncate font-mono text-xs font-semibold text-ink"
+            :title="info.declaration.name"
+          >
             {{ info.declaration.name }}
           </span>
           <span

@@ -249,6 +249,7 @@ onBeforeUnmount(() => {
 })
 
 const panelStyle = computed(() => {
+  if (!props.isOverlay) return undefined
   if (props.panelHeight > 0) {
     return {
       top: `${props.panelTop}px`,
@@ -271,8 +272,8 @@ const panelStyle = computed(() => {
       data-testid="comment-pullout"
       :data-layout-mode="isOverlay ? 'overlay' : 'docked'"
       :style="panelStyle"
-      class="fixed right-0 z-30 flex w-80 flex-col border-l border-border bg-canvas-subtle"
-      :class="isOverlay ? 'shadow-2xl' : ''"
+      class="flex w-80 shrink-0 flex-col border-l border-border bg-canvas-subtle"
+      :class="isOverlay ? 'fixed right-0 z-30 shadow-2xl' : 'relative h-full'"
     >
       <!-- Header -->
       <div class="flex items-center justify-between gap-2 border-b border-border px-3.5 py-2.5">
