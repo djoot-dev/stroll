@@ -1,4 +1,5 @@
 import type {
+  CheckRollupState,
   PRInboxSortOption,
   PRLocalProgress,
   PRReadingPosition,
@@ -191,4 +192,53 @@ export function formatResumePositionLabel(
     return `Step ${stepNum}/${pos.totalSteps} · ${basename}`
   }
   return `Resume ${basename}`
+}
+
+export interface LocalProgressDisplay {
+  draftLabel: string | null
+  reviewLabel: string | null
+  resumeLabel: string | null
+}
+
+/** Combine draft, review, and resume-position labels for an inbox PR card. */
+export function getLocalProgressDisplay(
+  progress: PRLocalProgress | undefined,
+  changedFiles: number,
+): LocalProgressDisplay {
+  return {
+    ...formatLocalProgressBadge(progress, changedFiles),
+    resumeLabel: formatResumePositionLabel(progress?.readingPosition),
+  }
+}
+
+export interface CIStatusDisplay {
+  label: string
+  dotClass: string
+  kind: 'success' | 'failure' | 'pending'
+}
+
+/** Map GitHub's `statusCheckRollup.state` to a compact icon + color token. */
+export function ciStatusMeta(state: CheckRollupState | null): CIStatusDisplay | null {
+  switch (state) {
+    case 'SUCCESS':
+      return { label: 'CI checks passing', dotClass: 'text-pine-text', kind: 'success' }
+    case 'FAILURE':
+    case 'ERROR':
+      return { label: 'CI checks failing', dotClass: 'text-crimson-text', kind: 'failure' }
+    case 'PENDING':
+    case 'EXPECTED':
+      return { label: 'CI checks pending', dotClass: 'text-ochre-text', kind: 'pending' }
+    default:
+      return null
+  }
+}
+
+/** Format an ISO timestamp as a compact relative age (e.g. `5m ago`, `2h ago`, `3d ago`). */
+export function formatRelativeTime(iso: string): string {
+  const diffMs = Date.now() - new Date(iso).getTime()
+  const mins = Math.max(1, Math.floor(diffMs / 60_000))
+  if (mins < 60) return `${mins}m ago`
+  const hrs = Math.floor(mins / 60)
+  if (hrs < 24) return `${hrs}h ago`
+  return `${Math.floor(hrs / 24)}d ago`
 }

@@ -32,10 +32,11 @@ import {
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import SelectDropdown from '@/components/SelectDropdown.vue'
 import {
+  ciStatusMeta,
   extractInboxRepos,
   filterAndSortInboxPRs,
-  formatLocalProgressBadge,
-  formatResumePositionLabel,
+  formatRelativeTime,
+  getLocalProgressDisplay,
   prRefKey,
 } from '@/services/inbox'
 import { checkoutKey, localBranchForPR, type CheckoutTarget } from '@/services/localCheckout'
@@ -49,7 +50,6 @@ import { useCheckoutStore } from '@/stores/checkout'
 import { useReviewStore } from '@/stores/review'
 import { useSettingsStore } from '@/stores/settings'
 import type {
-  CheckRollupState,
   PRInboxSortOption,
   PRLocalProgress,
   PRReviewDecision,
@@ -128,11 +128,7 @@ async function refreshLocalProgress() {
 }
 
 function localProgressFor(item: PRSummary) {
-  const progress = prProgress.value[prRefKey(item)]
-  return {
-    ...formatLocalProgressBadge(progress, item.changedFiles),
-    resumeLabel: formatResumePositionLabel(progress?.readingPosition),
-  }
+  return getLocalProgressDisplay(prProgress.value[prRefKey(item)], item.changedFiles)
 }
 
 function setCardRef(index: number, el: unknown) {
@@ -298,25 +294,6 @@ function handleOnline() {
   }
 }
 
-function ciStatusMeta(state: CheckRollupState | null): {
-  label: string
-  dotClass: string
-  kind: 'success' | 'failure' | 'pending'
-} | null {
-  switch (state) {
-    case 'SUCCESS':
-      return { label: 'CI checks passing', dotClass: 'text-pine-text', kind: 'success' }
-    case 'FAILURE':
-    case 'ERROR':
-      return { label: 'CI checks failing', dotClass: 'text-crimson-text', kind: 'failure' }
-    case 'PENDING':
-    case 'EXPECTED':
-      return { label: 'CI checks pending', dotClass: 'text-ochre-text', kind: 'pending' }
-    default:
-      return null
-  }
-}
-
 function reviewDecisionMeta(decision: PRReviewDecision, authorLogin?: string | null) {
   return getReviewDecisionDisplay(decision, authorLogin, auth.viewer?.login)
 }
@@ -373,15 +350,6 @@ async function handleLoadUrl() {
 
 function isItemLoading(owner: string, repo: string, number: number): boolean {
   return review.isLoadingPR && review.loadingPRKey === `${owner}/${repo}#${number}`
-}
-
-function formatRelativeTime(iso: string): string {
-  const diffMs = Date.now() - new Date(iso).getTime()
-  const mins = Math.max(1, Math.floor(diffMs / 60_000))
-  if (mins < 60) return `${mins}m ago`
-  const hrs = Math.floor(mins / 60)
-  if (hrs < 24) return `${hrs}h ago`
-  return `${Math.floor(hrs / 24)}d ago`
 }
 
 onMounted(() => {
