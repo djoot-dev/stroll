@@ -52,6 +52,7 @@ const emit = defineEmits<{
   ]
   'ident-mouse-leave': []
   'jump-to-moved-peer': [moved: MovedLineInfo]
+  'hover-moved-region': [moveId: string | null]
   'start-edit': [id: string]
   'cancel-edit': []
   'update-draft': [id: string, body: string]
@@ -185,6 +186,8 @@ const settings = useSettingsStore()
             data-moved-badge
             class="my-0.5 ml-2 mr-2 inline-flex shrink-0 items-center gap-1 self-center rounded-full border border-diff-move-badge-border bg-diff-move-badge-bg px-2 py-0.5 font-sans text-[10px] font-medium text-diff-move-text transition-opacity hover:opacity-85"
             @click.stop="emit('jump-to-moved-peer', cellLine.moved)"
+            @mouseenter="emit('hover-moved-region', cellLine.moved.moveId)"
+            @mouseleave="emit('hover-moved-region', null)"
           >
             <ArrowRightLeft class="h-2.5 w-2.5 shrink-0" />
             <span>{{ movedBadgeLabel(cellLine) }}</span>
