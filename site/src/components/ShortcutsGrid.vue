@@ -33,6 +33,20 @@ const SHORTCUTS: ShortcutItem[] = [
     detail: 'Step backward to revisit an earlier dependency or type definition.',
   },
   {
+    id: 'unreviewed',
+    keys: ['N'],
+    matchKeys: ['n'],
+    action: 'Next unreviewed step',
+    detail: 'Jump straight to the next file in the tour you have not reviewed yet.',
+  },
+  {
+    id: 'threads',
+    keys: ['T', '⇧+T'],
+    matchKeys: ['t'],
+    action: 'Cycle unresolved threads',
+    detail: 'Step forward or backward through unresolved review threads across the PR.',
+  },
+  {
     id: 'down',
     keys: ['J', '↓'],
     matchKeys: ['j', 'arrowdown'],
@@ -61,6 +75,20 @@ const SHORTCUTS: ShortcutItem[] = [
     detail: 'Collapse or expand the left guided-tour rail for maximum diff width.',
   },
   {
+    id: 'comments',
+    keys: [']'],
+    matchKeys: [']'],
+    action: 'Toggle comments panel',
+    detail: 'Open or close the dedicated comments pullout for the current file.',
+  },
+  {
+    id: 'zen',
+    keys: ['Z'],
+    matchKeys: ['z'],
+    action: 'Zen / Focus mode',
+    detail: 'Hide surrounding chrome for distraction-free code reading.',
+  },
+  {
     id: 'finish',
     keys: ['R'],
     matchKeys: ['r'],
@@ -80,6 +108,13 @@ const SHORTCUTS: ShortcutItem[] = [
     matchKeys: [],
     action: 'Search in diff',
     detail: 'Find matches inside the current file diff without losing scroll position.',
+  },
+  {
+    id: 'find-all',
+    keys: ['⌘/Ctrl', '⇧', 'F'],
+    matchKeys: [],
+    action: 'Search across PR',
+    detail: 'Search for symbols or text across every changed file in the PR.',
   },
   {
     id: 'settings',
