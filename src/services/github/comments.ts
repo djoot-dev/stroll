@@ -17,6 +17,7 @@ export interface RawReactionGroup {
   viewerHasReacted: boolean
   reactors: {
     totalCount: number
+    nodes?: Array<{ login?: string | null } | null> | null
   }
 }
 
@@ -24,11 +25,17 @@ export function mapReactionGroups(groups?: RawReactionGroup[] | null): ReactionG
   if (!groups || groups.length === 0) return undefined
   const mapped = groups
     .filter((g) => g.reactors.totalCount > 0)
-    .map((g) => ({
-      content: g.content,
-      count: g.reactors.totalCount,
-      viewerHasReacted: g.viewerHasReacted,
-    }))
+    .map((g) => {
+      const reactors = (g.reactors.nodes ?? [])
+        .map((n) => n?.login)
+        .filter((login): login is string => Boolean(login))
+      return {
+        content: g.content,
+        count: g.reactors.totalCount,
+        viewerHasReacted: g.viewerHasReacted,
+        ...(reactors.length > 0 ? { reactors } : {}),
+      }
+    })
   return mapped.length > 0 ? mapped : undefined
 }
 
@@ -130,8 +137,16 @@ export async function fetchRemainingReviewThreads(
                   reactionGroups {
                     content
                     viewerHasReacted
-                    reactors {
+                    reactors(first: 10) {
                       totalCount
+                      nodes {
+                        ... on User {
+                          login
+                        }
+                        ... on Bot {
+                          login
+                        }
+                      }
                     }
                   }
                 }

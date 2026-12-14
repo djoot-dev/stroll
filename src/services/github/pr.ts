@@ -651,8 +651,16 @@ export async function fetchPullRequest(
               reactionGroups {
                 content
                 viewerHasReacted
-                reactors {
+                reactors(first: 10) {
                   totalCount
+                  nodes {
+                    ... on User {
+                      login
+                    }
+                    ... on Bot {
+                      login
+                    }
+                  }
                 }
               }
             }
@@ -669,8 +677,16 @@ export async function fetchPullRequest(
               reactionGroups {
                 content
                 viewerHasReacted
-                reactors {
+                reactors(first: 10) {
                   totalCount
+                  nodes {
+                    ... on User {
+                      login
+                    }
+                    ... on Bot {
+                      login
+                    }
+                  }
                 }
               }
             }
@@ -706,8 +722,16 @@ export async function fetchPullRequest(
                   reactionGroups {
                     content
                     viewerHasReacted
-                    reactors {
+                    reactors(first: 10) {
                       totalCount
+                      nodes {
+                        ... on User {
+                          login
+                        }
+                        ... on Bot {
+                          login
+                        }
+                      }
                     }
                   }
                 }

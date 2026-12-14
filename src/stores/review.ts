@@ -2033,29 +2033,52 @@ export const useReviewStore = defineStore('review', () => {
     const target = findReactionTarget(subjectId)
     if (!target) return
 
-    const prev = target.reactions ? target.reactions.map((r) => ({ ...r })) : []
+    const auth = useAuthStore()
+    const viewerLogin = auth.viewer?.login ?? (pr.value.isMock ? 'you (demo)' : undefined)
+    const prev = target.reactions
+      ? target.reactions.map((r) => ({
+          ...r,
+          reactors: r.reactors ? [...r.reactors] : undefined,
+        }))
+      : []
     const existing = prev.find((r) => r.content === content)
     const adding = !(existing?.viewerHasReacted ?? false)
 
     const next: ReactionGroup[] = existing
       ? prev
-          .map((r) =>
-            r.content === content
-              ? {
-                  ...r,
-                  count: Math.max(0, r.count + (adding ? 1 : -1)),
-                  viewerHasReacted: adding,
-                }
-              : r,
-          )
+          .map((r) => {
+            if (r.content !== content) return r
+            let nextReactors = r.reactors ? [...r.reactors] : undefined
+            if (viewerLogin) {
+              if (adding) {
+                if (!nextReactors) nextReactors = [viewerLogin]
+                else if (!nextReactors.includes(viewerLogin)) nextReactors.push(viewerLogin)
+              } else if (nextReactors) {
+                nextReactors = nextReactors.filter((login) => login !== viewerLogin)
+              }
+            }
+            return {
+              ...r,
+              count: Math.max(0, r.count + (adding ? 1 : -1)),
+              viewerHasReacted: adding,
+              ...(nextReactors && nextReactors.length > 0 ? { reactors: nextReactors } : {}),
+            }
+          })
           .filter((r) => r.count > 0)
-      : [...prev, { content, count: 1, viewerHasReacted: true }]
+      : [
+          ...prev,
+          {
+            content,
+            count: 1,
+            viewerHasReacted: true,
+            ...(viewerLogin ? { reactors: [viewerLogin] } : {}),
+          },
+        ]
 
     target.reactions = next
 
     if (pr.value.isMock) return
 
-    const auth = useAuthStore()
     if (!auth.pat) {
       target.reactions = prev
       throw new Error('GitHub PAT is required to react to a comment.')

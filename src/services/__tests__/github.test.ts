@@ -15,6 +15,7 @@ import {
   setFileViewedState,
   setGitHubHost,
 } from '@/services/github'
+import { mapReactionGroups } from '@/services/github/comments'
 import { highlightLinesWithCodeMirror } from '@/services/highlighter'
 import * as httpModule from '@/services/http'
 import type { PRFile } from '@/types/pr'
@@ -505,5 +506,47 @@ describe('fetchOpenRepoPRsForStack pagination', () => {
     expect(result.defaultBranch).toBe('develop')
     expect(result.prs.map((p) => p.number)).toEqual([101, 102])
     expect(result.prs[1].ciState).toBe('SUCCESS')
+  })
+
+  it('maps reactionGroups with reactor logins and filters out zero-count groups', () => {
+    const mapped = mapReactionGroups([
+      {
+        content: 'THUMBS_UP',
+        viewerHasReacted: true,
+        reactors: {
+          totalCount: 3,
+          nodes: [{ login: 'alice' }, null, { login: 'bob' }, { login: null }, { login: 'carol' }],
+        },
+      },
+      {
+        content: 'LAUGH',
+        viewerHasReacted: false,
+        reactors: {
+          totalCount: 0,
+          nodes: [],
+        },
+      },
+      {
+        content: 'ROCKET',
+        viewerHasReacted: false,
+        reactors: {
+          totalCount: 2,
+        },
+      },
+    ])
+
+    expect(mapped).toEqual([
+      {
+        content: 'THUMBS_UP',
+        count: 3,
+        viewerHasReacted: true,
+        reactors: ['alice', 'bob', 'carol'],
+      },
+      {
+        content: 'ROCKET',
+        count: 2,
+        viewerHasReacted: false,
+      },
+    ])
   })
 })

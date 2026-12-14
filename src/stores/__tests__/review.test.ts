@@ -2117,4 +2117,58 @@ describe('useReviewStore incremental re-review (since last review)', () => {
     )
     expect(pr.threads[0].isResolved).toBe(false)
   })
+
+  it('updates reaction reactors optimistically when toggling reactions in mock mode', async () => {
+    const auth = useAuthStore()
+    auth.viewer = { login: 'octocat', avatarUrl: '' }
+    const store = useReviewStore()
+    store.pr = makePR({
+      isMock: true,
+      issueComments: [
+        {
+          id: 'ic-1',
+          author: { login: 'alice', avatarUrl: '' },
+          body: 'Looks good',
+          createdAt: '2026-01-01T00:00:00Z',
+          reactions: [
+            {
+              content: 'THUMBS_UP',
+              count: 1,
+              viewerHasReacted: false,
+              reactors: ['alice'],
+            },
+          ],
+        },
+      ],
+    })
+
+    await store.toggleCommentReaction('ic-1', 'THUMBS_UP')
+    expect(store.pr.issueComments[0].reactions).toEqual([
+      {
+        content: 'THUMBS_UP',
+        count: 2,
+        viewerHasReacted: true,
+        reactors: ['alice', 'octocat'],
+      },
+    ])
+
+    await store.toggleCommentReaction('ic-1', 'THUMBS_UP')
+    expect(store.pr.issueComments[0].reactions).toEqual([
+      {
+        content: 'THUMBS_UP',
+        count: 1,
+        viewerHasReacted: false,
+        reactors: ['alice'],
+      },
+    ])
+
+    await store.toggleCommentReaction('ic-1', 'ROCKET')
+    expect(store.pr.issueComments[0].reactions).toHaveLength(2)
+    expect(store.pr.issueComments[0].reactions?.[1]).toEqual({
+      content: 'ROCKET',
+      count: 1,
+      viewerHasReacted: true,
+      reactors: ['octocat'],
+    })
+  })
 })
