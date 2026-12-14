@@ -495,6 +495,14 @@ const delayMs = computeBackoffMs(attempt, {
       state: 'COMMENTED',
       body: 'Overall architecture looks super clean! Left one inline question on `EndpointRateLimiter` memory bounds before approving.',
       submittedAt: '2026-11-18T11:16:00Z',
+      reactions: [
+        {
+          content: 'THUMBS_UP',
+          count: 2,
+          viewerHasReacted: false,
+          reactors: ['elena-rostova', 'samira-okafor'],
+        },
+      ],
     },
     {
       id: 'review-mock-2',
@@ -516,6 +524,20 @@ const delayMs = computeBackoffMs(attempt, {
       },
       body: 'Heads up for reviewers: start with `src/types/webhook.ts` and `db/migrations/004_webhook_deliveries.sql` — Stroll’s bottom-up reading order already puts them first!\n\nHere is a quick recording of the retry backoff in action:\n\nhttps://github.com/user-attachments/assets/1a2b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d',
       createdAt: '2026-11-17T14:25:00Z',
+      reactions: [
+        {
+          content: 'ROCKET',
+          count: 2,
+          viewerHasReacted: true,
+          reactors: ['marcus-chen', 'you (demo)'],
+        },
+        {
+          content: 'EYES',
+          count: 1,
+          viewerHasReacted: false,
+          reactors: ['samira-okafor'],
+        },
+      ],
     },
     {
       id: 'issue-comment-mock-2',
@@ -612,6 +634,20 @@ const delayMs = computeBackoffMs(attempt, {
           },
           body: 'Should we cap `this.buckets` size or add an LRU eviction if there are thousands of endpoints?',
           createdAt: '2026-11-18T11:15:00Z',
+          reactions: [
+            {
+              content: 'THUMBS_UP',
+              count: 2,
+              viewerHasReacted: false,
+              reactors: ['elena-rostova', 'samira-okafor'],
+            },
+            {
+              content: 'HEART',
+              count: 1,
+              viewerHasReacted: true,
+              reactors: ['you (demo)'],
+            },
+          ],
         },
       ],
     },

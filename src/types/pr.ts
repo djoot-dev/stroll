@@ -59,6 +59,7 @@ export interface ReactionGroup {
   content: ReactionContent
   count: number
   viewerHasReacted: boolean
+  reactors?: string[]
 }
 
 export interface PRLabel {
