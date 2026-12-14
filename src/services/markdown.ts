@@ -15,12 +15,169 @@ function escapeHtml(text: string): string {
     .replace(/'/g, '&#39;')
 }
 
+function unescapeBasicEntities(text: string): string {
+  return text
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&amp;/g, '&')
+}
+
 function sanitizeHref(rawUrl: string): string | null {
   const trimmed = rawUrl.trim()
   if (/^https?:\/\//i.test(trimmed)) {
     return trimmed
   }
   return null
+}
+
+export interface MarkdownImageContext {
+  /** Repo-relative path of the markdown file being rendered, e.g. `docs/webhooks.md` */
+  filePath?: string
+  /** Commit OID or ref for resolving relative image paths */
+  refOid?: string
+  /** Repository owner/repo (falls back to `repoContext`) */
+  owner?: string
+  repo?: string
+  /** Diff side for looking up preloaded PR file image data URLs */
+  side?: 'base' | 'head'
+}
+
+interface MarkdownRefDefinition {
+  url: string
+  title?: string
+}
+
+interface ResolvedImageSource {
+  src: string
+  originalUrl: string
+  repoPath: string | null
+  refOid?: string
+  side?: 'base' | 'head'
+}
+
+/**
+ * Resolves a relative image path against the current markdown file's repo-relative path.
+ * Rejects URLs with schemes (`javascript:`, `data:`, etc.), protocol-relative URLs (`//...`),
+ * and paths that traverse above the repository root.
+ */
+export function resolveRelativeRepoPath(rawPath: string, filePath?: string): string | null {
+  const trimmed = rawPath.trim()
+  if (!trimmed || trimmed.startsWith('//')) return null
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) return null
+
+  const cleanPath = trimmed.split(/[?#]/, 1)[0] ?? ''
+  if (!cleanPath) return null
+
+  const isRootRelative = cleanPath.startsWith('/')
+  const baseSegments =
+    !isRootRelative && filePath
+      ? filePath.replace(/^\/+/, '').split('/').slice(0, -1).filter(Boolean)
+      : []
+
+  const rawSegments = (isRootRelative ? cleanPath.slice(1) : cleanPath).split('/')
+  const resolved = [...baseSegments]
+
+  for (const seg of rawSegments) {
+    if (!seg || seg === '.') continue
+    if (seg === '..') {
+      if (resolved.length === 0) return null
+      resolved.pop()
+    } else {
+      resolved.push(seg)
+    }
+  }
+
+  return resolved.length > 0 ? resolved.join('/') : null
+}
+
+function resolveImageSource(
+  rawUrl: string,
+  repoContext?: { owner: string; repo: string },
+  imageContext?: MarkdownImageContext,
+): ResolvedImageSource | null {
+  const safeHttp = sanitizeHref(rawUrl)
+  if (safeHttp) {
+    return {
+      src: safeHttp,
+      originalUrl: safeHttp,
+      repoPath: null,
+    }
+  }
+
+  if (!imageContext) return null
+  const repoPath = resolveRelativeRepoPath(rawUrl, imageContext.filePath)
+  if (!repoPath) return null
+
+  const owner = imageContext.owner ?? repoContext?.owner
+  const repo = imageContext.repo ?? repoContext?.repo
+  const refOid = imageContext.refOid
+  const encodedPath = repoPath
+    .split('/')
+    .map((seg) => encodeURIComponent(seg))
+    .join('/')
+  const rawGithubUrl =
+    owner && repo && refOid
+      ? `https://raw.githubusercontent.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${encodeURIComponent(refOid)}/${encodedPath}`
+      : ''
+
+  return {
+    src: rawGithubUrl,
+    originalUrl: rawGithubUrl || repoPath,
+    repoPath,
+    refOid,
+    side: imageContext.side,
+  }
+}
+
+function sanitizeImageDimension(raw?: string): string | null {
+  if (!raw) return null
+  const trimmed = raw.trim().toLowerCase()
+  const pxMatch = trimmed.match(/^(\d{1,4})(?:px)?$/)
+  if (pxMatch) {
+    const val = Number(pxMatch[1])
+    if (val >= 1 && val <= 4000) return `${val}px`
+    return null
+  }
+  const pctMatch = trimmed.match(/^(\d{1,3})%$/)
+  if (pctMatch) {
+    const val = Number(pctMatch[1])
+    if (val >= 1 && val <= 100) return `${val}%`
+    return null
+  }
+  return null
+}
+
+function buildImageTag(params: {
+  resolved: ResolvedImageSource
+  alt: string
+  title?: string
+  width?: string
+  height?: string
+}): string {
+  const { resolved, alt, title, width, height } = params
+  const safeSrc = escapeHtml(resolved.src)
+  const safeOriginal = escapeHtml(resolved.originalUrl)
+  const safeAlt = escapeHtml(alt)
+  const safeTitle = title ? ` title="${escapeHtml(title)}"` : ''
+  const repoAttrs = resolved.repoPath
+    ? ` data-md-repo-path="${escapeHtml(resolved.repoPath)}"${resolved.refOid ? ` data-md-ref-oid="${escapeHtml(resolved.refOid)}"` : ''}${resolved.side ? ` data-md-side="${resolved.side}"` : ''}`
+    : ''
+
+  const safeWidth = sanitizeImageDimension(width)
+  const safeHeight = sanitizeImageDimension(height)
+  const styleParts: string[] = []
+  if (safeWidth) styleParts.push(`width: ${safeWidth}`)
+  if (safeHeight) styleParts.push(`max-height: ${safeHeight}`)
+  const styleAttr = styleParts.length > 0 ? ` style="${styleParts.join('; ')}"` : ''
+  const sizeClass = safeWidth || safeHeight ? 'h-auto max-w-full' : 'max-h-96 max-w-full'
+
+  return `<img src="${safeSrc}" alt="${safeAlt}"${safeTitle} loading="lazy" data-md-image="1" data-md-image-src="${safeOriginal}"${repoAttrs}${styleAttr} class="my-2 ${sizeClass} cursor-zoom-in rounded-lg border border-border object-contain transition-opacity hover:opacity-95" />`
+}
+
+function normalizeRefLabel(label: string): string {
+  return label.trim().replace(/\s+/g, ' ').toLowerCase()
 }
 
 function applyEmphasis(html: string): string {
@@ -60,7 +217,44 @@ function buildRefChip(
   return `<a href="${safeHref}" data-pr-ref="${safeKey}" data-pr-kind="${kind}" data-external-url="${safeHref}" class="inline-flex max-w-full items-center gap-1 rounded border border-border bg-canvas-elevated/80 px-1.5 py-0.5 align-baseline font-mono text-[11px] font-medium text-ink transition-colors hover:border-terra-border hover:text-terra-text"><span data-ref-dot class="inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-ink-faint"></span><span class="shrink-0">${safeLabel}</span><span data-ref-title class="hidden max-w-44 truncate font-sans text-[10.5px] font-normal text-ink-muted"></span></a>`
 }
 
-function renderInline(raw: string, repoContext?: { owner: string; repo: string }): string {
+interface InlineRenderContext {
+  repoContext?: { owner: string; repo: string }
+  imageContext?: MarkdownImageContext
+  refDefs?: Map<string, MarkdownRefDefinition>
+}
+
+function parseEscapedHtmlImgTag(
+  attrString: string,
+  ctx?: InlineRenderContext,
+): string | null {
+  const attrs: Record<string, string> = {}
+  const attrRe =
+    /\b(src|alt|title|width|height)\s*=\s*(?:&quot;((?:[^&]|&(?!quot;))*)&quot;|&#39;((?:[^&]|&(?!#39;))*)&#39;|([^\s&]+))/gi
+  let match: RegExpExecArray | null
+  while ((match = attrRe.exec(attrString)) !== null) {
+    const name = match[1].toLowerCase()
+    const rawVal = match[2] ?? match[3] ?? match[4] ?? ''
+    attrs[name] = unescapeBasicEntities(rawVal)
+  }
+
+  if (!attrs.src) return null
+  const resolved = resolveImageSource(attrs.src, ctx?.repoContext, ctx?.imageContext)
+  if (!resolved) return null
+
+  return buildImageTag({
+    resolved,
+    alt: attrs.alt ?? '',
+    title: attrs.title,
+    width: attrs.width,
+    height: attrs.height,
+  })
+}
+
+function renderInline(raw: string, ctx?: InlineRenderContext): string {
+  const repoContext = ctx?.repoContext
+  const imageContext = ctx?.imageContext
+  const refDefs = ctx?.refDefs
+
   // Split around inline code spans first (double or single backticks) so markdown inside isn't transformed
   const parts = raw.split(/(``(?:[^`]|`(?!`))+``|`[^`]+`)/g)
   return parts
@@ -80,29 +274,125 @@ function renderInline(raw: string, repoContext?: { owner: string; repo: string }
         return `\u0000MDTAG${id}\u0000`
       }
 
-      // Images: ![alt](url)
+      // Safe HTML <picture>...<img ...>...</picture> blocks (commonly used by GitHub for theme-aware images)
       html = html.replace(
-        /!\[([^\]]*)\]\(((?:[^\s()]|\([^\s()]*\))+)\)/g,
-        (_match, alt: string, url: string) => {
-          const safe = sanitizeHref(url)
-          if (!safe) return alt ? `${alt} (${url})` : url
+        /&lt;picture\b(?:[^&]|&(?!gt;))*&gt;([\s\S]*?)&lt;\/picture&gt;/gi,
+        (fullMatch, inner: string) => {
+          const imgMatch = inner.match(/&lt;img\b((?:[^&]|&(?!gt;))*?)\/?&gt;/i)
+          if (!imgMatch) return fullMatch
+          const rendered = parseEscapedHtmlImgTag(imgMatch[1], ctx)
+          return rendered ? stash(rendered) : fullMatch
+        },
+      )
+
+      // Safe HTML <img ...> tags (e.g. pasted screenshots in GitHub PR descriptions/comments)
+      html = html.replace(
+        /&lt;img\b((?:[^&]|&(?!gt;))*?)\/?&gt;/gi,
+        (fullMatch, attrString: string) => {
+          const rendered = parseEscapedHtmlImgTag(attrString, ctx)
+          return rendered ? stash(rendered) : fullMatch
+        },
+      )
+
+      // Inline Markdown images: ![alt](url "optional title") or ![alt](<url with spaces> 'title')
+      html = html.replace(
+        /!\[([^\]]*)\]\(\s*(?:&lt;([^&]+?)&gt;|((?:[^\s()]|\([^\s()]*\))+))(?:\s+(?:&quot;((?:[^&]|&(?!quot;))*)&quot;|&#39;((?:[^&]|&(?!#39;))*)&#39;))?\s*\)/g,
+        (
+          _match,
+          alt: string,
+          angleUrl: string | undefined,
+          plainUrl: string | undefined,
+          dqTitle: string | undefined,
+          sqTitle: string | undefined,
+        ) => {
+          const rawUrl = unescapeBasicEntities(angleUrl ?? plainUrl ?? '')
+          const title = dqTitle !== undefined
+            ? unescapeBasicEntities(dqTitle)
+            : sqTitle !== undefined
+              ? unescapeBasicEntities(sqTitle)
+              : undefined
+          const resolved = resolveImageSource(rawUrl, repoContext, imageContext)
+          if (!resolved) return alt ? `${alt} (${angleUrl ?? plainUrl ?? ''})` : (angleUrl ?? plainUrl ?? '')
           return stash(
-            `<img src="${safe}" alt="${alt}" loading="lazy" class="my-2 max-h-96 max-w-full rounded-lg border border-border object-contain" />`,
+            buildImageTag({
+              resolved,
+              alt: unescapeBasicEntities(alt),
+              title,
+            }),
           )
         },
       )
+
+      // Reference-style Markdown images: ![alt][id], ![alt][], or shortcut ![alt]
+      if (refDefs && refDefs.size > 0) {
+        html = html.replace(
+          /!\[([^\]]*)\]\[([^\]]*)\]/g,
+          (fullMatch, alt: string, refId: string) => {
+            const key = normalizeRefLabel(unescapeBasicEntities(refId || alt))
+            const def = refDefs.get(key)
+            if (!def) return fullMatch
+            const resolved = resolveImageSource(def.url, repoContext, imageContext)
+            if (!resolved) return alt ? `${alt} (${escapeHtml(def.url)})` : escapeHtml(def.url)
+            return stash(
+              buildImageTag({
+                resolved,
+                alt: unescapeBasicEntities(alt),
+                title: def.title,
+              }),
+            )
+          },
+        )
+
+        html = html.replace(
+          /!\[([^\]]+)\](?![([\]])/g,
+          (fullMatch, alt: string) => {
+            const key = normalizeRefLabel(unescapeBasicEntities(alt))
+            const def = refDefs.get(key)
+            if (!def) return fullMatch
+            const resolved = resolveImageSource(def.url, repoContext, imageContext)
+            if (!resolved) return `${alt} (${escapeHtml(def.url)})`
+            return stash(
+              buildImageTag({
+                resolved,
+                alt: unescapeBasicEntities(alt),
+                title: def.title,
+              }),
+            )
+          },
+        )
+      }
 
       // Markdown links: [label](url)
       html = html.replace(
         /\[([^\]]+)\]\(((?:[^\s()]|\([^\s()]*\))+)\)/g,
         (_match, label: string, url: string) => {
-          const safe = sanitizeHref(url)
+          const safe = sanitizeHref(unescapeBasicEntities(url))
           if (!safe) return `${label} (${url})`
+          const escapedHref = escapeHtml(safe)
           return stash(
-            `<a href="${safe}" data-external-url="${safe}" class="font-medium text-terra-text underline decoration-terra-border underline-offset-2 transition-colors hover:text-terra">${applyEmphasis(label)}</a>`,
+            `<a href="${escapedHref}" data-external-url="${escapedHref}" class="font-medium text-terra-text underline decoration-terra-border underline-offset-2 transition-colors hover:text-terra">${applyEmphasis(label)}</a>`,
           )
         },
       )
+
+      // Reference-style Markdown links: [label][id] or [label][]
+      if (refDefs && refDefs.size > 0) {
+        html = html.replace(
+          /\[([^\]]+)\]\[([^\]]*)\]/g,
+          (fullMatch, label: string, refId: string) => {
+            const key = normalizeRefLabel(unescapeBasicEntities(refId || label))
+            const def = refDefs.get(key)
+            if (!def) return fullMatch
+            const safe = sanitizeHref(def.url)
+            if (!safe) return `${label} (${escapeHtml(def.url)})`
+            const escapedHref = escapeHtml(safe)
+            const titleAttr = def.title ? ` title="${escapeHtml(def.title)}"` : ''
+            return stash(
+              `<a href="${escapedHref}" data-external-url="${escapedHref}"${titleAttr} class="font-medium text-terra-text underline decoration-terra-border underline-offset-2 transition-colors hover:text-terra">${applyEmphasis(label)}</a>`,
+            )
+          },
+        )
+      }
 
       // Bare http(s) URLs (including GitHub PR/issue URLs rendered as rich chips)
       html = html.replace(
@@ -260,7 +550,7 @@ function parseList(
   ordered: boolean,
   interactiveChecklist: boolean,
   taskCounter: TaskCounter,
-  repoContext?: { owner: string; repo: string },
+  inlineCtx?: InlineRenderContext,
 ): ParsedListResult {
   const items: MarkdownListItemBlock[] = []
   let isTaskList = false
@@ -279,7 +569,7 @@ function parseList(
     if (indent > baseIndent) {
       // Malformed leading deeper indent without a parent item: treat at current level
       const nestedStartLine = i + 1
-      const nested = parseList(lines, i, indent, isItemOrdered, interactiveChecklist, taskCounter, repoContext)
+      const nested = parseList(lines, i, indent, isItemOrdered, interactiveChecklist, taskCounter, inlineCtx)
       if (items.length > 0) {
         const last = items[items.length - 1]
         last.innerHtml += nested.html
@@ -313,9 +603,9 @@ function parseList(
         : checked
           ? '<span class="mt-0.5 inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border border-pine-border bg-pine text-[10px] font-bold text-white" aria-label="Checked">✓</span>'
           : '<span class="mt-0.5 inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border border-border bg-canvas" aria-label="Unchecked"></span>'
-      itemBody = `<div class="flex items-start gap-2">${box}<span class="${checked ? 'text-ink-muted line-through' : ''}">${renderInline(taskMatch[2], repoContext)}</span></div>`
+      itemBody = `<div class="flex items-start gap-2">${box}<span class="${checked ? 'text-ink-muted line-through' : ''}">${renderInline(taskMatch[2], inlineCtx)}</span></div>`
     } else {
-      itemBody = renderInline(content, repoContext)
+      itemBody = renderInline(content, inlineCtx)
     }
 
     i += 1
@@ -332,7 +622,7 @@ function parseList(
           nestedOrdered,
           interactiveChecklist,
           taskCounter,
-          repoContext,
+          inlineCtx,
         )
         itemBody += nested.html
         i = nested.nextIndex
@@ -432,6 +722,7 @@ export interface MarkdownRenderOptions {
   originalLines?: string[]
   interactiveChecklist?: boolean
   repoContext?: { owner: string; repo: string }
+  imageContext?: MarkdownImageContext
 }
 
 export interface ChecklistProgress {
@@ -701,6 +992,63 @@ export function tableAlignmentClass(align: 'left' | 'center' | 'right' | undefin
   return 'text-left'
 }
 
+const REF_DEF_RE =
+  /^\s{0,3}\[([^\]]+)\]:\s*(?:<([^>\n]+)>|([^\s]+))(?:\s+(?:"([^"]*)"|'([^']*)'|\(([^)]*)\)))?\s*$/
+
+function collectReferenceDefinitions(lines: string[]): {
+  refDefs: Map<string, MarkdownRefDefinition>
+  refDefLineIndices: Set<number>
+} {
+  const refDefs = new Map<string, MarkdownRefDefinition>()
+  const refDefLineIndices = new Set<number>()
+  let inFence: { char: string; len: number } | null = null
+
+  for (let idx = 0; idx < lines.length; idx += 1) {
+    const line = lines[idx]
+    if (inFence) {
+      const closeRe = new RegExp(`^${inFence.char}{${inFence.len},}\\s*$`)
+      if (closeRe.test(line)) inFence = null
+      continue
+    }
+    const fenceMatch = line.match(/^(`{3,}|~{3,})([\w+-]*)\s*$/)
+    if (fenceMatch) {
+      inFence = { char: fenceMatch[1][0], len: fenceMatch[1].length }
+      continue
+    }
+
+    const match = line.match(REF_DEF_RE)
+    if (match) {
+      const key = normalizeRefLabel(match[1])
+      const url = (match[2] ?? match[3] ?? '').trim()
+      const title = match[4] ?? match[5] ?? match[6]
+      if (key && url && !refDefs.has(key)) {
+        refDefs.set(key, { url, title })
+      }
+      refDefLineIndices.add(idx)
+    }
+  }
+
+  return { refDefs, refDefLineIndices }
+}
+
+/**
+ * Collapses multi-line `<img ...>` or `<picture>...</picture>` blocks within a paragraph
+ * so `renderInline` can match and sanitize them cleanly without inserting stray `<br />` tags.
+ */
+function renderParagraphLines(paraLines: string[], inlineCtx?: InlineRenderContext): string {
+  const joined = paraLines.join('\n')
+  if (/<(?:img|picture)\b/i.test(joined) && paraLines.length > 1) {
+    const collapsed = joined
+      .replace(/<picture\b[^>]*>[\s\S]*?<\/picture>/gi, (m) => m.replace(/\s*\n\s*/g, ' '))
+      .replace(/<img\b[^>]*>/gi, (m) => m.replace(/\s*\n\s*/g, ' '))
+    return collapsed
+      .split('\n')
+      .map((l) => renderInline(l, inlineCtx))
+      .join('<br />')
+  }
+  return paraLines.map((l) => renderInline(l, inlineCtx)).join('<br />')
+}
+
 export function renderSafeMarkdownBlocks(
   markdown: string,
   options?: MarkdownRenderOptions,
@@ -709,14 +1057,25 @@ export function renderSafeMarkdownBlocks(
   if (!stripped.trim()) return []
 
   const lines = stripped.split('\n')
+  const { refDefs, refDefLineIndices } = collectReferenceDefinitions(lines)
   const blocks: MarkdownBlock[] = []
   const interactiveChecklist = Boolean(options?.interactiveChecklist)
-  const repoContext = options?.repoContext
+  const inlineCtx: InlineRenderContext = {
+    repoContext: options?.repoContext,
+    imageContext: options?.imageContext,
+    refDefs: refDefs.size > 0 ? refDefs : undefined,
+  }
   const taskCounter: TaskCounter = { index: 0 }
 
   let i = 0
   while (i < lines.length) {
     const line = lines[i]
+
+    // Reference link/image definition (consumed during pre-pass)
+    if (refDefLineIndices.has(i)) {
+      i += 1
+      continue
+    }
 
     // Fenced code block (``` or ~~~)
     const fenceMatch = line.match(/^(`{3,}|~{3,})([\w+-]*)\s*$/)
@@ -787,7 +1146,7 @@ export function renderSafeMarkdownBlocks(
       const level = headingMatch[1].length
       blocks.push({
         kind: 'heading',
-        html: `<h${level} class="${HEADING_CLASSES[level]}">${renderInline(headingMatch[2].trim(), repoContext)}</h${level}>`,
+        html: `<h${level} class="${HEADING_CLASSES[level]}">${renderInline(headingMatch[2].trim(), inlineCtx)}</h${level}>`,
         startLine,
         endLine: startLine,
         rawLines: [line],
@@ -813,7 +1172,7 @@ export function renderSafeMarkdownBlocks(
         const style = ALERT_STYLES[kind]
         const bodyLines = quoteLines.slice(1)
         const bodyHtml = bodyLines.length > 0
-          ? `<div class="mt-1 text-xs text-ink-secondary">${bodyLines.map((l) => renderInline(l, repoContext)).join('<br />')}</div>`
+          ? `<div class="mt-1 text-xs text-ink-secondary">${bodyLines.map((l) => renderInline(l, inlineCtx)).join('<br />')}</div>`
           : ''
         blocks.push({
           kind: 'alert',
@@ -825,7 +1184,7 @@ export function renderSafeMarkdownBlocks(
       } else {
         blocks.push({
           kind: 'blockquote',
-          html: `<blockquote class="my-2.5 border-l-2 border-terra-border bg-canvas/60 px-3 py-1.5 text-xs text-ink-muted">${quoteLines.map((l) => renderInline(l, repoContext)).join('<br />')}</blockquote>`,
+          html: `<blockquote class="my-2.5 border-l-2 border-terra-border bg-canvas/60 px-3 py-1.5 text-xs text-ink-muted">${quoteLines.map((l) => renderInline(l, inlineCtx)).join('<br />')}</blockquote>`,
           startLine,
           endLine,
           rawLines: lines.slice(startIdx, endLine),
@@ -851,7 +1210,7 @@ export function renderSafeMarkdownBlocks(
         !/^(`{3,}|~{3,})/.test(lines[i])
       ) {
         const rawCells = splitTableRow(lines[i])
-        const cellsHtml = headers.map((_h, idx) => renderInline(rawCells[idx] ?? '', repoContext))
+        const cellsHtml = headers.map((_h, idx) => renderInline(rawCells[idx] ?? '', inlineCtx))
         bodyRows.push({
           cellsHtml,
           rawCells,
@@ -864,7 +1223,7 @@ export function renderSafeMarkdownBlocks(
       const ths = headers
         .map(
           (h, idx) =>
-            `<th class="border-b border-border bg-canvas-elevated/60 px-3 py-1.5 font-semibold text-ink ${tableAlignmentClass(alignments[idx])}">${renderInline(h, repoContext)}</th>`,
+            `<th class="border-b border-border bg-canvas-elevated/60 px-3 py-1.5 font-semibold text-ink ${tableAlignmentClass(alignments[idx])}">${renderInline(h, inlineCtx)}</th>`,
         )
         .join('')
 
@@ -910,7 +1269,7 @@ export function renderSafeMarkdownBlocks(
         ordered,
         interactiveChecklist,
         taskCounter,
-        repoContext,
+        inlineCtx,
       )
       i = parsed.nextIndex
       blocks.push({
@@ -935,6 +1294,7 @@ export function renderSafeMarkdownBlocks(
     while (
       i < lines.length &&
       lines[i].trim() !== '' &&
+      !refDefLineIndices.has(i) &&
       !/^(`{3,}|~{3,})/.test(lines[i]) &&
       !/^(#{1,6})\s+/.test(lines[i]) &&
       !/^>\s?/.test(lines[i]) &&
@@ -966,7 +1326,7 @@ export function renderSafeMarkdownBlocks(
     }
     blocks.push({
       kind: 'paragraph',
-      html: `<p class="my-2 leading-relaxed first:mt-0 last:mb-0">${paraLines.map((l) => renderInline(l, repoContext)).join('<br />')}</p>`,
+      html: `<p class="my-2 leading-relaxed first:mt-0 last:mb-0">${renderParagraphLines(paraLines, inlineCtx)}</p>`,
       startLine,
       endLine,
       rawLines: lines.slice(startIdx, endLine),

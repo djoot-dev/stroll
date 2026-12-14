@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useMarkdownDom } from '@/composables/useMarkdownDom'
-import { renderSafeMarkdown } from '@/services/markdown'
+import { renderSafeMarkdown, type MarkdownImageContext } from '@/services/markdown'
 import { useReviewStore } from '@/stores/review'
 
 const props = defineProps<{
   content: string
   originalLines?: string[]
   interactiveChecklist?: boolean
+  imageContext?: MarkdownImageContext
 }>()
 
 const emit = defineEmits<{
@@ -22,6 +23,7 @@ const renderedHtml = computed(() =>
     originalLines: props.originalLines,
     interactiveChecklist: props.interactiveChecklist,
     repoContext: review.pr ? { owner: review.pr.owner, repo: review.pr.repo } : undefined,
+    imageContext: props.imageContext,
   }),
 )
 

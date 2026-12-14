@@ -335,4 +335,36 @@ describe('buildMarkdownDiffBlocks', () => {
     expect(blocks[10].html).toContain('data-code-line-row="add"')
     expect(blocks[10].html).toContain('maxRequestsPerMinute: 120,')
   })
+
+  it('resolves relative markdown image paths against base and head commits', () => {
+    const base = '![Old diagram](./img/old.png)'
+    const head = '![New diagram](./img/new.png)'
+    const patch = ['@@ -1,1 +1,1 @@', '-![Old diagram](./img/old.png)', '+![New diagram](./img/new.png)'].join(
+      '\n',
+    )
+    const file = makeMdFile({ path: 'docs/guide.md', baseContent: base, headContent: head, patch })
+    const blocks = buildMarkdownDiffBlocks({
+      baseContent: base,
+      headContent: head,
+      status: 'modified',
+      segments: buildDiffSegments(file),
+      repoContext: { owner: 'acme', repo: 'stroll' },
+      imageContext: {
+        filePath: 'docs/guide.md',
+        baseRefOid: 'base111',
+        headRefOid: 'head222',
+      },
+    })
+
+    expect(blocks).toHaveLength(1)
+    expect(blocks[0].changeKind).toBe('modified')
+    expect(blocks[0].removedHtml).toContain(
+      'src="https://raw.githubusercontent.com/acme/stroll/base111/docs/img/old.png"',
+    )
+    expect(blocks[0].removedHtml).toContain('data-md-side="base"')
+    expect(blocks[0].addedHtml).toContain(
+      'src="https://raw.githubusercontent.com/acme/stroll/head222/docs/img/new.png"',
+    )
+    expect(blocks[0].addedHtml).toContain('data-md-side="head"')
+  })
 })

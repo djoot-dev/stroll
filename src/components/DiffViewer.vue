@@ -147,6 +147,19 @@ const segments = computed(() =>
   }),
 )
 
+const markdownPlainImageContext = computed(() => {
+  const isDeleted = props.step.file.status === 'deleted'
+  return {
+    filePath: isDeleted
+      ? (props.step.file.previousPath ?? props.step.file.path)
+      : props.step.file.path,
+    refOid: isDeleted ? review.pr?.baseRefOid : review.pr?.headRefOid,
+    owner: review.pr?.owner,
+    repo: review.pr?.repo,
+    side: (isDeleted ? 'base' : 'head') as 'base' | 'head',
+  }
+})
+
 const markdownDiffBlocks = computed<MarkdownDiffBlock[]>(() => {
   if (!canPreviewMarkdown.value) return []
   return buildMarkdownDiffBlocks({
@@ -155,6 +168,14 @@ const markdownDiffBlocks = computed<MarkdownDiffBlock[]>(() => {
     status: props.step.file.status,
     segments: segments.value,
     repoContext: review.pr ? { owner: review.pr.owner, repo: review.pr.repo } : undefined,
+    imageContext: {
+      filePath: props.step.file.path,
+      previousFilePath: props.step.file.previousPath,
+      baseRefOid: review.pr?.baseRefOid,
+      headRefOid: review.pr?.headRefOid,
+      owner: review.pr?.owner,
+      repo: review.pr?.repo,
+    },
   })
 })
 
@@ -1248,6 +1269,7 @@ onBeforeUnmount(() => {
           <MarkdownDiffPreview
             :blocks="markdownDiffBlocks"
             :plain-source="markdownPreviewSource ?? ''"
+            :image-context="markdownPlainImageContext"
             :show-changes="showMarkdownChanges"
             :threads="fileThreads"
             :drafts="fileDrafts"

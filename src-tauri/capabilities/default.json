@@ -14,7 +14,11 @@
       "identifier": "http:default",
       "allow": [
         { "url": "https://api.github.com/**" },
-        { "url": "https://github.com/**" }
+        { "url": "https://github.com/**" },
+        { "url": "https://raw.githubusercontent.com/**" },
+        { "url": "https://user-images.githubusercontent.com/**" },
+        { "url": "https://private-user-images.githubusercontent.com/**" },
+        { "url": "https://camo.githubusercontent.com/**" }
       ]
     },
     {
