@@ -488,8 +488,15 @@ function lineTokenParts(line: DiffLine): readonly (DiffTokenPart | SearchTokenPa
   return applySearchMatchRanges(parts, ranges)
 }
 
+const hoveredMoveId = ref<string | null>(null)
+
 function diffLineSurfaceClass(line: DiffLine): string {
-  if (line.moved) return 'border-l-diff-move-border bg-diff-move hover:bg-diff-move-hover'
+  if (line.moved) {
+    if (hoveredMoveId.value === line.moved.moveId) {
+      return 'border-l-diff-move-border bg-diff-move-hover shadow-[inset_0_0_0_9999px_var(--color-diff-move-hover)]'
+    }
+    return 'border-l-diff-move-border bg-diff-move hover:bg-diff-move-hover'
+  }
   if (line.type === 'add') return 'border-l-diff-add-border bg-diff-add hover:bg-diff-add-hover'
   if (line.type === 'del') return 'border-l-diff-del-border bg-diff-del hover:bg-diff-del-hover'
   return 'border-l-transparent hover:bg-diff-hover'
@@ -514,7 +521,12 @@ function movedBadgeTitle(line: DiffLine): string {
 }
 
 function jumpToMovedPeer(moved: MovedLineInfo): void {
+  hoveredMoveId.value = null
   review.goToFileLine(moved.peerPath, moved.peerStartLine, moved.peerSide)
+}
+
+function handleHoverMovedRegion(moveId: string | null): void {
+  hoveredMoveId.value = moveId
 }
 
 // ── Image diff loading ───────────────────────────────────────────────────────
@@ -829,6 +841,7 @@ watch(
     activeScopes.value = []
     activeReplacedCount.value = 0
     activeLineNumber.value = null
+    hoveredMoveId.value = null
     closePopoverImmediately()
     void loadImageDiffAssets()
   },
@@ -1375,6 +1388,7 @@ onBeforeUnmount(() => {
                 @ident-mouse-enter="handleIdentMouseEnter"
                 @ident-mouse-leave="handleIdentMouseLeave"
                 @jump-to-moved-peer="jumpToMovedPeer"
+                @hover-moved-region="handleHoverMovedRegion"
                 @start-edit="startEditingDraft"
                 @cancel-edit="cancelEditingDraft"
                 @update-draft="handleUpdateDraft"

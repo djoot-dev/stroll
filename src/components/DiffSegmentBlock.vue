@@ -60,6 +60,7 @@ const emit = defineEmits<{
   ]
   'ident-mouse-leave': []
   'jump-to-moved-peer': [moved: MovedLineInfo]
+  'hover-moved-region': [moveId: string | null]
   'start-edit': [id: string]
   'cancel-edit': []
   'update-draft': [id: string, body: string]
@@ -128,6 +129,7 @@ const settings = useSettingsStore()
         @ident-mouse-enter="(e, id, hl, idx, l) => emit('ident-mouse-enter', e, id, hl, idx, l)"
         @ident-mouse-leave="emit('ident-mouse-leave')"
         @jump-to-moved-peer="emit('jump-to-moved-peer', $event)"
+      @hover-moved-region="emit('hover-moved-region', $event)"
         @start-edit="emit('start-edit', $event)"
         @cancel-edit="emit('cancel-edit')"
         @update-draft="(id, body) => emit('update-draft', id, body)"
@@ -264,6 +266,7 @@ const settings = useSettingsStore()
       @ident-mouse-enter="(e, id, hl, idx, l) => emit('ident-mouse-enter', e, id, hl, idx, l)"
       @ident-mouse-leave="emit('ident-mouse-leave')"
       @jump-to-moved-peer="emit('jump-to-moved-peer', $event)"
+      @hover-moved-region="emit('hover-moved-region', $event)"
       @start-edit="emit('start-edit', $event)"
       @cancel-edit="emit('cancel-edit')"
       @update-draft="(id, body) => emit('update-draft', id, body)"
@@ -350,6 +353,8 @@ const settings = useSettingsStore()
           data-moved-badge
           class="my-0.5 ml-2 mr-3 inline-flex shrink-0 items-center gap-1 self-center rounded-full border border-diff-move-badge-border bg-diff-move-badge-bg px-2 py-0.5 font-sans text-[10px] font-medium text-diff-move-text transition-opacity hover:opacity-85"
           @click.stop="emit('jump-to-moved-peer', line.moved)"
+          @mouseenter="emit('hover-moved-region', line.moved.moveId)"
+          @mouseleave="emit('hover-moved-region', null)"
         >
           <ArrowRightLeft class="h-2.5 w-2.5 shrink-0" />
           <span>{{ movedBadgeLabel(line) }}</span>
