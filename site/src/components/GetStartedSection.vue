@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Download, ExternalLink, Laptop, Terminal } from '@lucide/vue'
+import { Download, ExternalLink, Laptop, ShieldCheck } from '@lucide/vue'
 import { useLatestRelease } from '@/composables/useLatestRelease'
 
 const { detectedPlatform, latestVersion, platforms, releaseUrl } = useLatestRelease()
@@ -77,19 +77,15 @@ const { detectedPlatform, latestVersion, platforms, releaseUrl } = useLatestRele
         </div>
       </div>
 
-      <!-- macOS Gatekeeper note + All Releases link -->
+      <!-- macOS signing note + All Releases link -->
       <div
         class="mt-6 flex flex-col items-start justify-between gap-4 rounded-xl border border-border-muted bg-canvas-subtle px-5 py-4 text-xs text-ink-secondary sm:flex-row sm:items-center"
       >
         <div class="flex items-start gap-2.5">
-          <Terminal class="mt-0.5 h-4 w-4 shrink-0 text-terra-text" />
+          <ShieldCheck class="mt-0.5 h-4 w-4 shrink-0 text-pine-text" />
           <p>
-            <strong class="text-ink">macOS note:</strong> Builds are ad-hoc
-            signed. If Gatekeeper blocks first launch, run
-            <code class="rounded bg-canvas-inset px-1.5 py-0.5 font-mono text-[11px] text-ink">
-              xattr -cr /Applications/Stroll.app
-            </code>
-            or allow it in <strong>System Settings → Privacy &amp; Security</strong>.
+            <strong class="text-ink">macOS:</strong> Signed with an Apple
+            Developer ID and notarized by Apple.
           </p>
         </div>
 

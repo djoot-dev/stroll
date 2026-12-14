@@ -43,12 +43,7 @@ jobs:
             | head -n 1)
 
           if [ -z "$RELEASE_ID" ]; then
-            BODY=$(cat <<'EOF'
-          See the assets below to download and install Stroll.
-
-          > **macOS note:** This build is ad-hoc signed (not notarized with an Apple Developer certificate). If macOS Gatekeeper blocks the app on first launch, run `xattr -cr /Applications/Stroll.app` in Terminal or allow it in **System Settings → Privacy & Security**.
-          EOF
-          )
+            BODY="See the assets below to download and install Stroll."
             # Generate the "What's Changed" list now (instead of when the draft is
             # published) so it also lands in latest.json, where the in-app updater
             # reads release notes from.
@@ -133,22 +128,33 @@ jobs:
       - name: Install frontend dependencies
         run: bun install --frozen-lockfile
 
+      - name: Prepare Apple notarization API key
+        if: runner.os == 'macOS'
+        env:
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_PRIVATE_KEY: ${{ secrets.APPLE_API_PRIVATE_KEY }}
+        run: |
+          if [ -n "$APPLE_API_PRIVATE_KEY" ] && [ -n "$APPLE_API_KEY" ]; then
+            mkdir -p "${RUNNER_TEMP}/apple"
+            KEY_PATH="${RUNNER_TEMP}/apple/AuthKey_${APPLE_API_KEY}.p8"
+            printf '%s\n' "$APPLE_API_PRIVATE_KEY" > "$KEY_PATH"
+            chmod 600 "$KEY_PATH"
+            echo "APPLE_API_KEY_PATH=${KEY_PATH}" >> "$GITHUB_ENV"
+          fi
+
       - name: Build and upload Tauri release
         uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-          # Ad-hoc sign macOS bundles by default so codesign verification passes on Apple Silicon.
-          # Override with a Developer ID identity secret if you add Apple signing & notarization:
+          # Developer ID signing & Apple notarization (falls back to ad-hoc '-' if secret is unset):
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY || '-' }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
           MACOSX_DEPLOYMENT_TARGET: '11.0'
-          # Optional macOS Developer ID signing & notarization secrets (uncomment once configured):
-          # APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          # APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          # APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
-          # APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
-          # APPLE_API_KEY_PATH: ${{ secrets.APPLE_API_KEY_PATH }}
         with:
           releaseId: ${{ needs.create-release.outputs.release_id }}
           # Becomes the `notes` field in latest.json (the release itself is not edited).
@@ -158,8 +164,13 @@ jobs:
 
       - name: Verify macOS app signature
         if: runner.os == 'macOS'
+        env:
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
         run: |
-          codesign --verify --deep --strict --verbose=2 \
-            "src-tauri/target/aarch64-apple-darwin/release/bundle/macos/Stroll.app"
-          codesign -dvvv \
-            "src-tauri/target/aarch64-apple-darwin/release/bundle/macos/Stroll.app"
+          APP_PATH="src-tauri/target/aarch64-apple-darwin/release/bundle/macos/Stroll.app"
+          codesign --verify --deep --strict --verbose=2 "$APP_PATH"
+          codesign -dvvv "$APP_PATH"
+          if [ -n "$APPLE_SIGNING_IDENTITY" ]; then
+            spctl --assess --type execute --verbose=4 "$APP_PATH"
+            xcrun stapler validate "$APP_PATH"
+          fi
