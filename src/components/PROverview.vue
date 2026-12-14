@@ -34,7 +34,13 @@ import {
   XCircle,
 } from '@lucide/vue'
 import { computed, nextTick, ref, watch } from 'vue'
-import { getOverviewConversationCounts } from '@/services/conversation'
+import {
+  formatThreadCollapsedSnippet,
+  getOverviewConversationCounts,
+  getOverviewConversationEmptyMessage,
+  matchesOverviewConversationFilter,
+  type OverviewConversationFilter,
+} from '@/services/conversation'
 import {
   parseChecklistProgress,
   renderSafeMarkdown,
@@ -417,11 +423,67 @@ interface ConversationItem {
   replies?: ReviewComment[]
 }
 
-const showUnresolvedOnly = ref(false)
+const conversationFilter = ref<OverviewConversationFilter>('all')
+const threadCollapsedOverrides = ref<Record<string, boolean>>({})
 const togglingThreadId = ref<string | null>(null)
 const replyingThreadId = ref<string | null>(null)
 const threadReplyBody = ref('')
 const isReplyingThread = ref(false)
+
+function isThreadCollapsed(item: ConversationItem): boolean {
+  if (item.kind !== 'thread') return false
+  if (item.rawId in threadCollapsedOverrides.value) {
+    return threadCollapsedOverrides.value[item.rawId]
+  }
+  return Boolean(item.isResolved)
+}
+
+function setThreadCollapsed(threadId: string, collapsed: boolean) {
+  threadCollapsedOverrides.value = {
+    ...threadCollapsedOverrides.value,
+    [threadId]: collapsed,
+  }
+}
+
+function threadLocationLabel(item: ConversationItem): string {
+  if (!item.threadPath) return ''
+  return item.threadSubjectType === 'FILE'
+    ? `${item.threadPath} · file`
+    : `${item.threadPath}:${item.threadLine}`
+}
+
+function navigateToThread(item: ConversationItem) {
+  if (!item.threadPath) return
+  if (item.threadSubjectType !== 'FILE' && item.threadLine) {
+    review.goToFileLine(item.threadPath, item.threadLine)
+  } else {
+    review.goToFile(item.threadPath)
+  }
+}
+
+watch(
+  () => (pr.value?.threads ?? []).map((t) => `${t.id}:${t.isResolved ? '1' : '0'}`).join('|'),
+  (nextSig, prevSig) => {
+    if (!prevSig || nextSig === prevSig) return
+    const prevMap = new Map(
+      prevSig
+        .split('|')
+        .filter(Boolean)
+        .map((entry) => entry.split(':') as [string, string]),
+    )
+    let changed = false
+    const nextOverrides = { ...threadCollapsedOverrides.value }
+    for (const t of pr.value?.threads ?? []) {
+      const prevVal = prevMap.get(t.id)
+      const nextVal = t.isResolved ? '1' : '0'
+      if (prevVal !== undefined && prevVal !== nextVal && t.id in nextOverrides) {
+        delete nextOverrides[t.id]
+        changed = true
+      }
+    }
+    if (changed) threadCollapsedOverrides.value = nextOverrides
+  },
+)
 
 const conversationItems = computed<ConversationItem[]>(() => {
   if (!pr.value) return []
@@ -482,18 +544,26 @@ const conversationItems = computed<ConversationItem[]>(() => {
   return historyNewestFirst.value ? items.reverse() : items
 })
 
-const unresolvedThreadCount = computed(
-  () => getOverviewConversationCounts(pr.value).unresolved,
+const conversationCounts = computed(() => getOverviewConversationCounts(pr.value))
+
+const conversationFilterTabs = computed<
+  Array<{ id: OverviewConversationFilter; label: string; count: number }>
+>(() => [
+  { id: 'all', label: 'All', count: conversationCounts.value.total },
+  { id: 'unresolved', label: 'Unresolved', count: conversationCounts.value.unresolved },
+  { id: 'threads', label: 'Threads', count: conversationCounts.value.threads },
+  { id: 'general', label: 'General', count: conversationCounts.value.general },
+])
+
+const filteredConversationItems = computed(() =>
+  conversationItems.value.filter((item) =>
+    matchesOverviewConversationFilter(item, conversationFilter.value),
+  ),
 )
 
-const filteredConversationItems = computed(() => {
-  if (pr.value?.state === 'OPEN' && showUnresolvedOnly.value) {
-    return conversationItems.value.filter(
-      (item) => item.kind === 'thread' && !item.isResolved,
-    )
-  }
-  return conversationItems.value
-})
+const conversationEmptyMessage = computed(() =>
+  getOverviewConversationEmptyMessage(conversationFilter.value),
+)
 
 async function handleToggleThreadResolved(threadId: string) {
   if (togglingThreadId.value) return
@@ -501,6 +571,11 @@ async function handleToggleThreadResolved(threadId: string) {
   commentError.value = null
   try {
     await review.toggleThreadResolved(threadId)
+    if (threadId in threadCollapsedOverrides.value) {
+      const nextOverrides = { ...threadCollapsedOverrides.value }
+      delete nextOverrides[threadId]
+      threadCollapsedOverrides.value = nextOverrides
+    }
   } catch (err) {
     commentError.value = err instanceof Error ? err.message : 'Failed to update thread state'
   } finally {
@@ -596,7 +671,8 @@ watch(
     isEditingDescription.value = false
     descriptionDraft.value = ''
     descriptionError.value = null
-    showUnresolvedOnly.value = false
+    conversationFilter.value = 'all'
+    threadCollapsedOverrides.value = {}
     isAddingReviewer.value = false
     isRequestingReviewer.value = false
     pendingReviewerLogin.value = null
@@ -1677,32 +1753,45 @@ async function handleRerequestReviewer(reviewer: ReviewerSummary) {
             {{ filteredConversationItems.length }}
           </span>
         </div>
-        <div class="flex items-center gap-2">
-          <button
-            v-if="pr.state === 'OPEN'"
-            type="button"
-            :aria-pressed="showUnresolvedOnly"
-            class="inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] transition-colors"
-            :class="
-              showUnresolvedOnly
-                ? 'border-terra-border bg-terra-soft font-medium text-terra-text'
-                : 'border-border bg-canvas text-ink-secondary hover:border-terra-border hover:text-terra-text'
-            "
-            @click="showUnresolvedOnly = !showUnresolvedOnly"
+        <div class="flex flex-wrap items-center gap-2">
+          <div
+            role="tablist"
+            aria-label="Filter conversation"
+            class="inline-flex flex-wrap items-center gap-0.5 rounded-lg border border-border bg-canvas p-0.5"
           >
-            <span>Show unresolved only</span>
-            <span
-              v-if="unresolvedThreadCount > 0"
-              class="rounded-full px-1.5 py-0.2 font-mono text-[10px]"
+            <button
+              v-for="tab in conversationFilterTabs"
+              :key="tab.id"
+              type="button"
+              role="tab"
+              :aria-selected="conversationFilter === tab.id"
+              class="inline-flex shrink-0 items-center gap-1.5 rounded-md px-2 py-0.5 text-[11px] transition-colors"
               :class="
-                showUnresolvedOnly
-                  ? 'bg-terra/15 text-terra-text'
-                  : 'bg-canvas-elevated text-ink-muted'
+                conversationFilter === tab.id
+                  ? tab.id === 'unresolved' && tab.count > 0
+                    ? 'bg-ochre-soft font-semibold text-ochre-text'
+                    : 'bg-canvas-elevated font-semibold text-ink'
+                  : tab.id === 'unresolved' && tab.count > 0
+                    ? 'text-ochre-text hover:bg-ochre-soft/50'
+                    : 'text-ink-secondary hover:bg-canvas-elevated/60 hover:text-ink'
               "
+              @click="conversationFilter = tab.id"
             >
-              {{ unresolvedThreadCount }}
-            </span>
-          </button>
+              <span>{{ tab.label }}</span>
+              <span
+                class="rounded-full px-1.5 py-0.2 font-mono text-[10px]"
+                :class="
+                  tab.id === 'unresolved' && tab.count > 0
+                    ? 'bg-ochre/20 text-ochre-text'
+                    : conversationFilter === tab.id
+                      ? 'bg-canvas text-ink-secondary'
+                      : 'bg-canvas-elevated text-ink-muted'
+                "
+              >
+                {{ tab.count }}
+              </span>
+            </button>
+          </div>
           <button
             type="button"
             class="inline-flex shrink-0 items-center gap-1 rounded-lg border border-border bg-canvas px-2 py-1 text-[11px] text-ink-secondary transition-colors hover:border-terra-border hover:text-terra-text"
@@ -1726,11 +1815,7 @@ async function handleRerequestReviewer(reviewer: ReviewerSummary) {
           v-if="section === 'list' && filteredConversationItems.length === 0"
           class="px-5 py-5 text-xs text-ink-faint"
         >
-          {{
-            pr.state === 'OPEN' && showUnresolvedOnly
-              ? 'No unresolved review threads.'
-              : 'No general comments or review summaries yet.'
-          }}
+          {{ conversationEmptyMessage }}
         </div>
 
         <div
@@ -1740,54 +1825,235 @@ async function handleRerequestReviewer(reviewer: ReviewerSummary) {
         <article
           v-for="item in filteredConversationItems"
           :key="item.id"
-          class="space-y-2 px-5 py-4"
         >
-          <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
-            <div class="flex flex-wrap items-center gap-2">
-              <img
-                v-if="item.author.avatarUrl"
-                :src="item.author.avatarUrl"
-                :alt="item.author.login"
-                class="h-5 w-5 rounded-full border border-border object-cover"
-              />
-              <span class="font-semibold text-ink">@{{ item.author.login }}</span>
-              <span
-                v-if="item.kind === 'review' && item.reviewState"
-                class="rounded-full border px-2 py-0.2 text-[10px] font-medium"
-                :class="reviewStatusMeta(item.reviewState).class"
+          <!-- Collapsed Thread Row -->
+          <div
+            v-if="item.kind === 'thread' && isThreadCollapsed(item)"
+            class="flex cursor-pointer items-center justify-between gap-2 bg-canvas-elevated/20 px-5 py-2.5 text-xs transition-colors hover:bg-canvas-elevated/40"
+            @click="setThreadCollapsed(item.rawId, false)"
+          >
+            <div class="flex min-w-0 flex-1 items-center gap-2">
+              <button
+                type="button"
+                title="Expand thread"
+                aria-label="Expand thread"
+                :aria-expanded="false"
+                class="inline-flex shrink-0 items-center justify-center rounded p-0.5 text-ink-muted transition-colors hover:bg-canvas hover:text-ink"
+                @click.stop="setThreadCollapsed(item.rawId, false)"
               >
-                {{ reviewStatusMeta(item.reviewState).label }}
-              </span>
-              <template v-if="item.kind === 'thread' && item.threadPath">
+                <ChevronRight class="h-3.5 w-3.5" />
+              </button>
+              <span class="shrink-0 font-semibold text-ink-secondary">@{{ item.author.login }}</span>
+              <template v-if="item.threadPath">
                 <span
                   v-if="item.threadOrphaned"
-                  title="This file is no longer in the PR"
-                  class="inline-flex items-center gap-1 rounded-md border border-border bg-canvas-inset px-1.5 py-0.5 font-mono text-[10.5px] text-ink-muted"
+                  :title="`${threadLocationLabel(item)} — This file is no longer in the PR`"
+                  class="inline-flex min-w-0 max-w-52 items-center gap-1 rounded-md border border-border bg-canvas-inset px-1.5 py-0.5 font-mono text-[10.5px] text-ink-muted sm:max-w-72"
                 >
-                  <FileCode class="h-3 w-3 text-ink-faint" />
-                  <span class="line-through opacity-80">
-                    {{ item.threadPath }}{{ item.threadSubjectType === 'FILE' ? ' · file' : `:${item.threadLine}` }}
+                  <FileCode class="h-3 w-3 shrink-0 text-ink-faint" />
+                  <span class="min-w-0 truncate line-through opacity-80">
+                    {{ threadLocationLabel(item) }}
                   </span>
-                  <span class="font-sans text-[9.5px] text-ink-faint">(removed)</span>
+                  <span class="shrink-0 font-sans text-[9.5px] text-ink-faint">(removed)</span>
                 </span>
                 <button
                   v-else
                   type="button"
-                  title="Jump to thread in tour"
-                  class="inline-flex items-center gap-1 rounded-md border border-border bg-canvas px-1.5 py-0.5 font-mono text-[10.5px] text-ink-secondary transition-colors hover:border-terra-border hover:text-terra-text"
-                  @click="
-                    item.threadSubjectType !== 'FILE' && item.threadLine
-                      ? review.goToFileLine(item.threadPath, item.threadLine)
-                      : review.goToFile(item.threadPath)
-                  "
+                  :title="`${threadLocationLabel(item)} — Jump to thread in tour`"
+                  class="inline-flex min-w-0 max-w-52 items-center gap-1 rounded-md border border-border bg-canvas px-1.5 py-0.5 font-mono text-[10.5px] text-ink-secondary transition-colors hover:border-terra-border hover:text-terra-text sm:max-w-72"
+                  @click.stop="navigateToThread(item)"
                 >
-                  <FileCode class="h-3 w-3 text-ink-faint" />
-                  <span>
-                    {{ item.threadPath }}{{ item.threadSubjectType === 'FILE' ? ' · file' : `:${item.threadLine}` }}
+                  <FileCode class="h-3 w-3 shrink-0 text-ink-faint" />
+                  <span class="min-w-0 truncate">
+                    {{ threadLocationLabel(item) }}
+                  </span>
+                </button>
+              </template>
+              <span
+                class="shrink-0 rounded-full border px-2 py-0.2 text-[10px] font-medium"
+                :class="
+                  item.isResolved
+                    ? 'border-pine-border bg-pine-soft text-pine-text'
+                    : 'border-ochre-border bg-ochre-soft text-ochre-text'
+                "
+              >
+                {{ item.isResolved ? 'Resolved' : 'Unresolved' }}
+              </span>
+              <span
+                v-if="item.isOutdated"
+                class="shrink-0 rounded-full border border-border bg-canvas-elevated px-2 py-0.2 text-[10px] text-ink-faint"
+              >
+                Outdated
+              </span>
+              <span
+                v-if="item.replies && item.replies.length > 0"
+                class="shrink-0 rounded bg-canvas-elevated px-1.5 py-0.2 font-mono text-[10px] text-ink-muted"
+              >
+                {{ item.replies.length }} {{ item.replies.length === 1 ? 'reply' : 'replies' }}
+              </span>
+              <span
+                v-if="formatThreadCollapsedSnippet(item.body)"
+                class="min-w-0 flex-1 truncate text-[11px] text-ink-faint"
+              >
+                {{ formatThreadCollapsedSnippet(item.body) }}
+              </span>
+            </div>
+
+            <button
+              type="button"
+              :disabled="togglingThreadId === item.rawId"
+              :aria-busy="togglingThreadId === item.rawId"
+              class="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-border bg-canvas px-2 py-0.5 text-[10.5px] text-ink-secondary transition-colors hover:border-terra-border hover:text-terra-text disabled:opacity-40"
+              @click.stop="handleToggleThreadResolved(item.rawId)"
+            >
+              <Loader2
+                v-if="togglingThreadId === item.rawId"
+                class="h-2.5 w-2.5 animate-spin"
+              />
+              <RotateCcw v-else-if="item.isResolved" class="h-2.5 w-2.5" />
+              <CheckCircle2 v-else class="h-2.5 w-2.5" />
+              <span>{{ item.isResolved ? 'Unresolve' : 'Resolve' }}</span>
+            </button>
+          </div>
+
+          <!-- Expanded Conversation Item -->
+          <div v-else class="space-y-2 px-5 py-4">
+            <div class="space-y-1.5">
+              <!-- Row 1: Author + Review State on left, Timestamp + Actions pinned right -->
+              <div class="flex items-center justify-between gap-2 text-xs">
+                <div class="flex min-w-0 items-center gap-2">
+                  <button
+                    v-if="item.kind === 'thread'"
+                    type="button"
+                    title="Collapse thread"
+                    aria-label="Collapse thread"
+                    :aria-expanded="true"
+                    class="inline-flex shrink-0 items-center justify-center rounded p-0.5 text-ink-muted transition-colors hover:bg-canvas-elevated hover:text-ink"
+                    @click="setThreadCollapsed(item.rawId, true)"
+                  >
+                    <ChevronDown class="h-3.5 w-3.5" />
+                  </button>
+                  <img
+                    v-if="item.author.avatarUrl"
+                    :src="item.author.avatarUrl"
+                    :alt="item.author.login"
+                    class="h-5 w-5 shrink-0 rounded-full border border-border object-cover"
+                  />
+                  <span class="min-w-0 truncate font-semibold text-ink">@{{ item.author.login }}</span>
+                  <span
+                    v-if="item.kind === 'review' && item.reviewState"
+                    class="shrink-0 rounded-full border px-2 py-0.2 text-[10px] font-medium"
+                    :class="reviewStatusMeta(item.reviewState).class"
+                  >
+                    {{ reviewStatusMeta(item.reviewState).label }}
+                  </span>
+                </div>
+                <div class="flex shrink-0 items-center gap-2">
+                  <span class="whitespace-nowrap text-[11px] text-ink-faint">
+                    {{ formatRelativeTime(item.createdAt) }}
+                  </span>
+                  <button
+                    type="button"
+                    title="Quote reply"
+                    aria-label="Quote reply"
+                    class="rounded p-0.5 text-ink-faint transition-colors hover:bg-canvas-elevated hover:text-ink"
+                    @click="handleQuoteConversationItem(item)"
+                  >
+                    <Quote class="h-3 w-3" />
+                  </button>
+                  <button
+                    v-if="item.kind === 'thread'"
+                    type="button"
+                    :disabled="togglingThreadId === item.rawId"
+                    :aria-busy="togglingThreadId === item.rawId"
+                    class="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-border bg-canvas px-2 py-0.5 text-[10.5px] text-ink-secondary transition-colors hover:border-terra-border hover:text-terra-text disabled:opacity-40"
+                    @click="handleToggleThreadResolved(item.rawId)"
+                  >
+                    <Loader2
+                      v-if="togglingThreadId === item.rawId"
+                      class="h-2.5 w-2.5 animate-spin"
+                    />
+                    <RotateCcw v-else-if="item.isResolved" class="h-2.5 w-2.5" />
+                    <CheckCircle2 v-else class="h-2.5 w-2.5" />
+                    <span>{{ item.isResolved ? 'Unresolve' : 'Resolve' }}</span>
+                  </button>
+                  <template v-if="canModifyIssueComment(item)">
+                    <button
+                      type="button"
+                      title="Edit comment"
+                      class="rounded p-0.5 text-ink-faint transition-colors hover:bg-canvas-elevated hover:text-ink"
+                      @click="startEditIssueComment(item)"
+                    >
+                      <Pencil class="h-3 w-3" />
+                    </button>
+                    <template v-if="confirmDeleteCommentId === item.rawId">
+                      <span class="text-[10.5px] text-crimson-text">Delete?</span>
+                      <button
+                        type="button"
+                        class="rounded bg-crimson px-1.5 py-0.5 text-[10px] font-semibold text-white hover:opacity-90 disabled:opacity-40"
+                        :disabled="deletingCommentId === item.rawId"
+                        @click="
+                          confirmDeleteCommentId = null;
+                          handleDeleteIssueComment(item.rawId)
+                        "
+                      >
+                        Confirm
+                      </button>
+                      <button
+                        type="button"
+                        class="rounded border border-border bg-canvas px-1.5 py-0.5 text-[10px] text-ink-secondary hover:bg-canvas-elevated"
+                        @click="confirmDeleteCommentId = null"
+                      >
+                        Cancel
+                      </button>
+                    </template>
+                    <button
+                      v-else
+                      type="button"
+                      title="Delete comment"
+                      aria-label="Delete comment"
+                      class="rounded p-0.5 text-ink-faint transition-colors hover:bg-crimson-soft hover:text-crimson-text disabled:opacity-40"
+                      :disabled="deletingCommentId === item.rawId"
+                      :aria-busy="deletingCommentId === item.rawId"
+                      @click="confirmDeleteCommentId = item.rawId"
+                    >
+                      <Loader2 v-if="deletingCommentId === item.rawId" class="h-3 w-3 animate-spin" />
+                      <Trash2 v-else class="h-3 w-3" />
+                    </button>
+                  </template>
+                </div>
+              </div>
+
+              <!-- Row 2 (threads only): Compact context strip with truncating file path & status pills -->
+              <div
+                v-if="item.kind === 'thread' && item.threadPath"
+                class="flex min-w-0 items-center gap-1.5 text-xs"
+              >
+                <span
+                  v-if="item.threadOrphaned"
+                  :title="`${threadLocationLabel(item)} — This file is no longer in the PR`"
+                  class="inline-flex min-w-0 max-w-full items-center gap-1 rounded-md border border-border bg-canvas-inset px-1.5 py-0.5 font-mono text-[10.5px] text-ink-muted"
+                >
+                  <FileCode class="h-3 w-3 shrink-0 text-ink-faint" />
+                  <span class="min-w-0 truncate line-through opacity-80">
+                    {{ threadLocationLabel(item) }}
+                  </span>
+                  <span class="shrink-0 font-sans text-[9.5px] text-ink-faint">(removed)</span>
+                </span>
+                <button
+                  v-else
+                  type="button"
+                  :title="`${threadLocationLabel(item)} — Jump to thread in tour`"
+                  class="inline-flex min-w-0 max-w-full items-center gap-1 rounded-md border border-border bg-canvas px-1.5 py-0.5 font-mono text-[10.5px] text-ink-secondary transition-colors hover:border-terra-border hover:text-terra-text"
+                  @click="navigateToThread(item)"
+                >
+                  <FileCode class="h-3 w-3 shrink-0 text-ink-faint" />
+                  <span class="min-w-0 truncate">
+                    {{ threadLocationLabel(item) }}
                   </span>
                 </button>
                 <span
-                  class="rounded-full border px-2 py-0.2 text-[10px] font-medium"
+                  class="shrink-0 rounded-full border px-2 py-0.2 text-[10px] font-medium"
                   :class="
                     item.isResolved
                       ? 'border-pine-border bg-pine-soft text-pine-text'
@@ -1798,204 +2064,130 @@ async function handleRerequestReviewer(reviewer: ReviewerSummary) {
                 </span>
                 <span
                   v-if="item.isOutdated"
-                  class="rounded-full border border-border bg-canvas-elevated px-2 py-0.2 text-[10px] text-ink-faint"
+                  class="shrink-0 rounded-full border border-border bg-canvas-elevated px-2 py-0.2 text-[10px] text-ink-faint"
                 >
                   Outdated
                 </span>
-              </template>
+              </div>
             </div>
-            <div class="flex items-center gap-2">
-              <span class="text-[11px] text-ink-faint">
-                {{ formatRelativeTime(item.createdAt) }}
-              </span>
-              <button
-                type="button"
-                title="Quote reply"
-                aria-label="Quote reply"
-                class="rounded p-0.5 text-ink-faint transition-colors hover:bg-canvas-elevated hover:text-ink"
-                @click="handleQuoteConversationItem(item)"
-              >
-                <Quote class="h-3 w-3" />
-              </button>
-              <button
-                v-if="item.kind === 'thread'"
-                type="button"
-                :disabled="togglingThreadId === item.rawId"
-                :aria-busy="togglingThreadId === item.rawId"
-                class="inline-flex items-center gap-1 rounded-lg border border-border bg-canvas px-2 py-0.5 text-[10.5px] text-ink-secondary transition-colors hover:border-terra-border hover:text-terra-text disabled:opacity-40"
-                @click="handleToggleThreadResolved(item.rawId)"
-              >
-                <Loader2
-                  v-if="togglingThreadId === item.rawId"
-                  class="h-2.5 w-2.5 animate-spin"
-                />
-                <RotateCcw v-else-if="item.isResolved" class="h-2.5 w-2.5" />
-                <CheckCircle2 v-else class="h-2.5 w-2.5" />
-                <span>{{ item.isResolved ? 'Unresolve' : 'Resolve' }}</span>
-              </button>
-              <template v-if="canModifyIssueComment(item)">
-                <button
-                  type="button"
-                  title="Edit comment"
-                  class="rounded p-0.5 text-ink-faint transition-colors hover:bg-canvas-elevated hover:text-ink"
-                  @click="startEditIssueComment(item)"
-                >
-                  <Pencil class="h-3 w-3" />
-                </button>
-                <template v-if="confirmDeleteCommentId === item.rawId">
-                  <span class="text-[10.5px] text-crimson-text">Delete?</span>
-                  <button
-                    type="button"
-                    class="rounded bg-crimson px-1.5 py-0.5 text-[10px] font-semibold text-white hover:opacity-90 disabled:opacity-40"
-                    :disabled="deletingCommentId === item.rawId"
-                    @click="
-                      confirmDeleteCommentId = null;
-                      handleDeleteIssueComment(item.rawId)
-                    "
-                  >
-                    Confirm
-                  </button>
-                  <button
-                    type="button"
-                    class="rounded border border-border bg-canvas px-1.5 py-0.5 text-[10px] text-ink-secondary hover:bg-canvas-elevated"
-                    @click="confirmDeleteCommentId = null"
-                  >
-                    Cancel
-                  </button>
-                </template>
-                <button
-                  v-else
-                  type="button"
-                  title="Delete comment"
-                  aria-label="Delete comment"
-                  class="rounded p-0.5 text-ink-faint transition-colors hover:bg-crimson-soft hover:text-crimson-text disabled:opacity-40"
-                  :disabled="deletingCommentId === item.rawId"
-                  :aria-busy="deletingCommentId === item.rawId"
-                  @click="confirmDeleteCommentId = item.rawId"
-                >
-                  <Loader2 v-if="deletingCommentId === item.rawId" class="h-3 w-3 animate-spin" />
-                  <Trash2 v-else class="h-3 w-3" />
-                </button>
-              </template>
-            </div>
-          </div>
 
-          <div v-if="editingCommentId === item.rawId" class="pt-1">
-            <MarkdownEditor
-              v-model="editCommentBody"
-              :rows="5"
-              autofocus
-              @submit="handleSaveIssueCommentEdit(item.rawId)"
-              @cancel="editingCommentId = null"
-            >
-              <template #footer>
-                <div class="flex items-center justify-end gap-2">
-                  <button
-                    type="button"
-                    class="rounded-lg border border-border bg-canvas px-2.5 py-1 text-[11px] text-ink-secondary hover:bg-canvas-elevated"
-                    @click="editingCommentId = null"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="button"
-                    class="inline-flex items-center gap-1 rounded-lg bg-terra px-3 py-1 text-[11px] font-semibold text-white hover:bg-terra-hover disabled:opacity-40"
-                    :disabled="isSavingCommentEdit || !editCommentBody.trim()"
-                    :aria-busy="isSavingCommentEdit"
-                    @click="handleSaveIssueCommentEdit(item.rawId)"
-                  >
-                    <Loader2 v-if="isSavingCommentEdit" class="h-3 w-3 animate-spin" />
-                    <span>Save</span>
-                  </button>
-                </div>
-              </template>
-            </MarkdownEditor>
-          </div>
-          <template v-else>
-            <pre
-              v-if="item.kind === 'thread' && item.isOutdated && item.threadDiffHunk"
-              class="max-h-28 overflow-x-auto rounded-lg border border-border-muted bg-canvas-inset px-2.5 py-1.5 font-mono text-[10.5px] leading-snug text-ink-muted"
-            >{{ item.threadDiffHunk }}</pre>
-            <div :ref="(el) => setConversationBodyRef(item.id, el)">
-              <MarkdownContent
-                :content="item.body"
-                class="text-xs leading-relaxed text-ink-secondary"
-              />
-            </div>
-            <ReactionBar
-              :subject-id="item.openingCommentId ?? item.rawId"
-              :reactions="item.reactions"
-            />
-            <div
-              v-if="item.replies && item.replies.length > 0"
-              class="mt-2 space-y-2 border-l-2 border-border-muted pl-3"
-            >
-              <div
-                v-for="reply in item.replies"
-                :key="reply.id"
-                class="space-y-1 text-xs"
+            <div v-if="editingCommentId === item.rawId" class="pt-1">
+              <MarkdownEditor
+                v-model="editCommentBody"
+                :rows="5"
+                autofocus
+                @submit="handleSaveIssueCommentEdit(item.rawId)"
+                @cancel="editingCommentId = null"
               >
-                <div class="flex items-center gap-2">
-                  <img
-                    v-if="reply.author.avatarUrl"
-                    :src="reply.author.avatarUrl"
-                    :alt="reply.author.login"
-                    class="h-4 w-4 rounded-full border border-border object-cover"
-                  />
-                  <span class="font-semibold text-ink">@{{ reply.author.login }}</span>
-                  <span class="text-[10.5px] text-ink-faint">
-                    {{ formatRelativeTime(reply.createdAt) }}
-                  </span>
-                </div>
+                <template #footer>
+                  <div class="flex items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      class="rounded-lg border border-border bg-canvas px-2.5 py-1 text-[11px] text-ink-secondary hover:bg-canvas-elevated"
+                      @click="editingCommentId = null"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      class="inline-flex items-center gap-1 rounded-lg bg-terra px-3 py-1 text-[11px] font-semibold text-white hover:bg-terra-hover disabled:opacity-40"
+                      :disabled="isSavingCommentEdit || !editCommentBody.trim()"
+                      :aria-busy="isSavingCommentEdit"
+                      @click="handleSaveIssueCommentEdit(item.rawId)"
+                    >
+                      <Loader2 v-if="isSavingCommentEdit" class="h-3 w-3 animate-spin" />
+                      <span>Save</span>
+                    </button>
+                  </div>
+                </template>
+              </MarkdownEditor>
+            </div>
+            <template v-else>
+              <pre
+                v-if="item.kind === 'thread' && item.isOutdated && item.threadDiffHunk"
+                class="max-h-28 overflow-x-auto rounded-lg border border-border-muted bg-canvas-inset px-2.5 py-1.5 font-mono text-[10.5px] leading-snug text-ink-muted"
+              >{{ item.threadDiffHunk }}</pre>
+              <div :ref="(el) => setConversationBodyRef(item.id, el)">
                 <MarkdownContent
-                  :content="reply.body"
+                  :content="item.body"
                   class="text-xs leading-relaxed text-ink-secondary"
                 />
               </div>
-            </div>
-            <div v-if="item.kind === 'thread'" class="pt-1">
-              <div v-if="replyingThreadId === item.rawId" class="pt-1">
-                <MarkdownEditor
-                  v-model="threadReplyBody"
-                  :rows="3"
-                  autofocus
-                  placeholder="Write a reply…"
-                  @submit="handleReplyToThread(item.rawId)"
-                  @cancel="replyingThreadId = null"
-                >
-                  <template #footer>
-                    <div class="flex items-center justify-end gap-2">
-                      <button
-                        type="button"
-                        class="rounded-lg border border-border bg-canvas px-2.5 py-1 text-[11px] text-ink-secondary hover:bg-canvas-elevated"
-                        @click="replyingThreadId = null"
-                      >
-                        Cancel
-                      </button>
-                      <button
-                        type="button"
-                        class="inline-flex items-center gap-1 rounded-lg bg-pine px-3 py-1 text-[11px] font-semibold text-white hover:bg-pine-hover disabled:opacity-40"
-                        :disabled="isReplyingThread || !threadReplyBody.trim()"
-                        :aria-busy="isReplyingThread"
-                        @click="handleReplyToThread(item.rawId)"
-                      >
-                        <Loader2 v-if="isReplyingThread" class="h-3 w-3 animate-spin" />
-                        <span>Reply</span>
-                      </button>
-                    </div>
-                  </template>
-                </MarkdownEditor>
-              </div>
-              <button
-                v-else
-                type="button"
-                class="text-[11px] font-medium text-ink-muted transition-colors hover:text-terra-text"
-                @click="replyingThreadId = item.rawId; threadReplyBody = ''"
+              <ReactionBar
+                :subject-id="item.openingCommentId ?? item.rawId"
+                :reactions="item.reactions"
+              />
+              <div
+                v-if="item.replies && item.replies.length > 0"
+                class="mt-2 space-y-2 border-l-2 border-border-muted pl-3"
               >
-                Reply
-              </button>
-            </div>
-          </template>
+                <div
+                  v-for="reply in item.replies"
+                  :key="reply.id"
+                  class="space-y-1 text-xs"
+                >
+                  <div class="flex items-center gap-2">
+                    <img
+                      v-if="reply.author.avatarUrl"
+                      :src="reply.author.avatarUrl"
+                      :alt="reply.author.login"
+                      class="h-4 w-4 rounded-full border border-border object-cover"
+                    />
+                    <span class="font-semibold text-ink">@{{ reply.author.login }}</span>
+                    <span class="text-[10.5px] text-ink-faint">
+                      {{ formatRelativeTime(reply.createdAt) }}
+                    </span>
+                  </div>
+                  <MarkdownContent
+                    :content="reply.body"
+                    class="text-xs leading-relaxed text-ink-secondary"
+                  />
+                </div>
+              </div>
+              <div v-if="item.kind === 'thread'" class="pt-1">
+                <div v-if="replyingThreadId === item.rawId" class="pt-1">
+                  <MarkdownEditor
+                    v-model="threadReplyBody"
+                    :rows="3"
+                    autofocus
+                    placeholder="Write a reply…"
+                    @submit="handleReplyToThread(item.rawId)"
+                    @cancel="replyingThreadId = null"
+                  >
+                    <template #footer>
+                      <div class="flex items-center justify-end gap-2">
+                        <button
+                          type="button"
+                          class="rounded-lg border border-border bg-canvas px-2.5 py-1 text-[11px] text-ink-secondary hover:bg-canvas-elevated"
+                          @click="replyingThreadId = null"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          class="inline-flex items-center gap-1 rounded-lg bg-pine px-3 py-1 text-[11px] font-semibold text-white hover:bg-pine-hover disabled:opacity-40"
+                          :disabled="isReplyingThread || !threadReplyBody.trim()"
+                          :aria-busy="isReplyingThread"
+                          @click="handleReplyToThread(item.rawId)"
+                        >
+                          <Loader2 v-if="isReplyingThread" class="h-3 w-3 animate-spin" />
+                          <span>Reply</span>
+                        </button>
+                      </div>
+                    </template>
+                  </MarkdownEditor>
+                </div>
+                <button
+                  v-else
+                  type="button"
+                  class="text-[11px] font-medium text-ink-muted transition-colors hover:text-terra-text"
+                  @click="replyingThreadId = item.rawId; threadReplyBody = ''"
+                >
+                  Reply
+                </button>
+              </div>
+            </template>
+          </div>
         </article>
       </div>
 
