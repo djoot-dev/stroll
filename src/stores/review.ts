@@ -104,6 +104,7 @@ import type {
   ReactionGroup,
   RecentPRItem,
   ReviewEvent,
+  ReviewThread,
   TourDirection,
   TourStep,
 } from '@/types/pr'
@@ -113,6 +114,8 @@ import { useSettingsStore } from './settings'
 export type AppScreen = 'splash' | 'inbox' | 'review' | 'submitted'
 
 export type ReviewViewMode = 'overview' | 'step'
+
+export type CommentPulloutScope = 'file' | 'pr'
 
 export interface SubmittedReviewSummary {
   prRef: string
@@ -169,6 +172,11 @@ export const useReviewStore = defineStore('review', () => {
   const submitSuccessMessage = ref<string | null>(null)
 
   const sidebarOpen = ref(true)
+  const commentPulloutOpen = ref(false)
+  const commentPulloutScope = ref<CommentPulloutScope>('file')
+  const activeThreadId = ref<string | null>(null)
+  const focusedFileComments = ref<{ path: string; nonce: number } | null>(null)
+  let focusedFileCommentsSeq = 0
   const zenMode = ref(false)
   const ignoreWhitespace = ref(false)
   const showUnresolvedOnly = ref(false)
@@ -1060,6 +1068,58 @@ export const useReviewStore = defineStore('review', () => {
 
   const focusedLine = ref<{ path: string; line: number; side?: DiffSide } | null>(null)
 
+  watch(prKey, () => {
+    activeThreadId.value = null
+    focusedFileComments.value = null
+  })
+
+  const orderedUnresolvedThreads = computed<ReviewThread[]>(() => {
+    const threads = pr.value?.threads ?? []
+    if (threads.length === 0 || tourSteps.value.length === 0) return []
+    const stepOrder = new Map<string, number>()
+    tourSteps.value.forEach((step, idx) => stepOrder.set(step.file.path, idx))
+
+    return threads
+      .filter((t) => !t.isResolved && stepOrder.has(t.path))
+      .sort((a, b) => {
+        const stepA = stepOrder.get(a.path) ?? Number.MAX_SAFE_INTEGER
+        const stepB = stepOrder.get(b.path) ?? Number.MAX_SAFE_INTEGER
+        if (stepA !== stepB) return stepA - stepB
+        const aFile = a.subjectType === 'FILE'
+        const bFile = b.subjectType === 'FILE'
+        if (aFile !== bFile) return aFile ? -1 : 1
+        const aLine = a.startLine ?? a.line
+        const bLine = b.startLine ?? b.line
+        if (aLine !== bLine) return aLine - bLine
+        if (a.side !== b.side) return a.side === 'LEFT' ? -1 : 1
+        return a.id.localeCompare(b.id)
+      })
+  })
+
+  const activeUnresolvedThreadIndex = computed<number>(() => {
+    if (activeView.value !== 'step' || !activeThreadId.value) return -1
+    const currentPath = currentStep.value?.file.path
+    if (!currentPath) return -1
+    return orderedUnresolvedThreads.value.findIndex(
+      (t) => t.id === activeThreadId.value && t.path === currentPath,
+    )
+  })
+
+  function toggleCommentPullout(force?: boolean): void {
+    commentPulloutOpen.value = typeof force === 'boolean' ? force : !commentPulloutOpen.value
+  }
+
+  function setCommentPulloutScope(scope: CommentPulloutScope): void {
+    commentPulloutScope.value = scope
+  }
+
+  function openCommentPullout(scope?: CommentPulloutScope): void {
+    if (scope) {
+      commentPulloutScope.value = scope
+    }
+    commentPulloutOpen.value = true
+  }
+
   function goToFile(path: string): void {
     const idx = tourSteps.value.findIndex((s) => s.file.path === path)
     if (idx >= 0) {
@@ -1072,6 +1132,63 @@ export const useReviewStore = defineStore('review', () => {
     const targetLine = Math.max(1, Math.floor(line))
     focusedLine.value = { path, line: targetLine, side }
     goToFile(path)
+  }
+
+  function goToThread(thread: ReviewThread): void {
+    const idx = tourSteps.value.findIndex((s) => s.file.path === thread.path)
+    if (idx < 0) return
+    activeThreadId.value = thread.id
+    if (thread.subjectType === 'FILE') {
+      focusedFileComments.value = { path: thread.path, nonce: ++focusedFileCommentsSeq }
+      goToFile(thread.path)
+      return
+    }
+    goToFileLine(thread.path, thread.line, thread.side)
+  }
+
+  function nextUnresolvedThread(): void {
+    const list = orderedUnresolvedThreads.value
+    if (list.length === 0) return
+    const activeIdx = activeUnresolvedThreadIndex.value
+    if (activeIdx >= 0) {
+      goToThread(list[(activeIdx + 1) % list.length]!)
+      return
+    }
+    if (activeView.value === 'overview') {
+      goToThread(list[0]!)
+      return
+    }
+    const stepOrder = new Map<string, number>()
+    tourSteps.value.forEach((step, idx) => stepOrder.set(step.file.path, idx))
+    const currentIdx = currentStepIndex.value
+    const nextMatch = list.find((t) => (stepOrder.get(t.path) ?? -1) >= currentIdx)
+    goToThread(nextMatch ?? list[0]!)
+  }
+
+  function prevUnresolvedThread(): void {
+    const list = orderedUnresolvedThreads.value
+    if (list.length === 0) return
+    const activeIdx = activeUnresolvedThreadIndex.value
+    if (activeIdx >= 0) {
+      goToThread(list[(activeIdx - 1 + list.length) % list.length]!)
+      return
+    }
+    if (activeView.value === 'overview') {
+      goToThread(list[list.length - 1]!)
+      return
+    }
+    const stepOrder = new Map<string, number>()
+    tourSteps.value.forEach((step, idx) => stepOrder.set(step.file.path, idx))
+    const currentIdx = currentStepIndex.value
+    let prevMatch: ReviewThread | undefined
+    for (let i = list.length - 1; i >= 0; i -= 1) {
+      const candidate = list[i]!
+      if ((stepOrder.get(candidate.path) ?? Number.MAX_SAFE_INTEGER) <= currentIdx) {
+        prevMatch = candidate
+        break
+      }
+    }
+    goToThread(prevMatch ?? list[list.length - 1]!)
   }
 
   async function clearAllCachedReviewData(): Promise<void> {
@@ -2276,6 +2393,15 @@ export const useReviewStore = defineStore('review', () => {
     submitError,
     submitSuccessMessage,
     sidebarOpen,
+    commentPulloutOpen,
+    commentPulloutScope,
+    activeThreadId,
+    focusedFileComments,
+    orderedUnresolvedThreads,
+    activeUnresolvedThreadIndex,
+    toggleCommentPullout,
+    setCommentPulloutScope,
+    openCommentPullout,
     zenMode,
     toggleZenMode,
     ignoreWhitespace,
@@ -2327,6 +2453,9 @@ export const useReviewStore = defineStore('review', () => {
     goToStep,
     goToFile,
     goToFileLine,
+    goToThread,
+    nextUnresolvedThread,
+    prevUnresolvedThread,
     focusedLine,
     clearAllCachedReviewData,
     nextStep,

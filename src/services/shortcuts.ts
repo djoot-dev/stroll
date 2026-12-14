@@ -100,6 +100,8 @@ export function getShortcutGroups(isMac = isMacPlatform()): ShortcutGroup[] {
         { keys: ['N'], description: 'Jump to next unreviewed step' },
         { keys: ['J / ↓', 'K / ↑'], description: 'Smooth scroll down / up' },
         { keys: ['['], description: 'Toggle tour sidebar' },
+        { keys: [']'], description: 'Toggle comments panel' },
+        { keys: ['T', '⇧+T'], description: 'Next / previous unresolved thread across PR' },
       ],
     },
     {

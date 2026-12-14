@@ -495,7 +495,7 @@ onBeforeUnmount(() => {
             <button
               type="button"
               data-testid="comment-pullout-toggle"
-              :title="commentPulloutOpen ? 'Hide file comments panel' : 'Show file comments panel'"
+              :title="commentPulloutOpen ? 'Hide comments panel (])' : 'Show comments panel (])'"
               class="inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] font-medium transition-colors"
               :class="
                 commentPulloutOpen
@@ -513,6 +513,11 @@ onBeforeUnmount(() => {
               >
                 {{ totalFileCommentCount }}
               </span>
+              <span
+                v-else-if="review.orderedUnresolvedThreads.length > 0"
+                class="h-1.5 w-1.5 rounded-full bg-ochre-text"
+                :title="`${review.orderedUnresolvedThreads.length} unresolved thread${review.orderedUnresolvedThreads.length === 1 ? '' : 's'} in PR`"
+              />
             </button>
           </div>
         </template>
