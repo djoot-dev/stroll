@@ -20,9 +20,11 @@ const { isDark, preference, setTheme } = useTheme()
 const base = import.meta.env.BASE_URL
 
 const inboxFilter = ref<'requested' | 'mine' | 'all'>('requested')
+const diffTab = ref<'split' | 'context'>('split')
 const diffExpanded = ref(false)
 const activeLang = ref<'ts' | 'rust' | 'python' | 'csharp'>('ts')
 const reviewVerdict = ref<'APPROVE' | 'REQUEST_CHANGES' | 'COMMENT'>('APPROVE')
+const searchOverlayTab = ref<'palette' | 'cross-file'>('palette')
 
 const INBOX_ITEMS: Record<
   'requested' | 'mine' | 'all',
@@ -150,16 +152,19 @@ const AST_EXAMPLES = {
             PR Inbox &amp; Overview
           </span>
           <h3 class="mt-3 text-2xl font-bold tracking-tight text-ink">
-            Your review queue and full PR context in one calm view.
+            Your review queue, PR stacks, and full context in one calm view.
           </h3>
           <p class="mt-3 text-sm leading-relaxed text-ink-secondary sm:text-base">
             Filter open PRs by <strong>Review Requested</strong>, <strong>My PRs</strong>,
-            or <strong>All Involved</strong> with optional auto-refresh and
-            desktop notifications — or paste any GitHub PR URL to jump straight in.
+            or <strong>All Involved</strong> with optional auto-refresh, desktop
+            notifications, and quick <strong>Inbox Peek</strong>
+            (<code class="font-mono text-xs">Cmd/Ctrl + I</code>) — or paste any
+            GitHub PR URL to jump straight in.
           </p>
           <p class="mt-2.5 text-sm leading-relaxed text-ink-secondary sm:text-base">
-            The dedicated Overview tab surfaces the PR description, CI checks,
-            commits, labels, reviewers, and conversation before you step into code.
+            The Overview tab surfaces stacked PR chains (<code class="font-mono text-xs">Stack 1/3</code>),
+            estimated review time, CI checks, commits, labels, reviewers, and
+            conversation before you step into code.
           </p>
 
           <div class="mt-5 flex flex-wrap gap-1.5">
@@ -217,9 +222,9 @@ const AST_EXAMPLES = {
           <div class="overflow-hidden rounded-2xl border border-border bg-canvas-subtle shadow-card">
             <img
               :src="isDark ? `${base}screenshots/overview-dark.png` : `${base}screenshots/overview-light.png`"
-              width="1024"
-              height="633"
-              alt="Stroll PR Overview showing PR status badges, description, checks, reviewers, and commits"
+              width="1280"
+              height="800"
+              alt="Stroll PR Overview showing PR stack chain, status badges, description, checks, reviewers, and commits"
               class="block h-auto w-full object-cover"
               loading="lazy"
             />
@@ -227,10 +232,21 @@ const AST_EXAMPLES = {
         </div>
       </div>
 
-      <!-- 2. Single-File Diff Viewer & Referenced PR Context -->
+      <!-- 2. Unified & Split Diff Viewer, Moved Code & Rich Previews -->
       <div class="grid items-center gap-8 lg:grid-cols-12 lg:gap-12">
         <div class="order-2 min-w-0 lg:order-1 lg:col-span-7">
-          <div class="overflow-hidden rounded-2xl border border-border bg-code shadow-card">
+          <div v-if="diffTab === 'split'" class="overflow-hidden rounded-2xl border border-border bg-canvas-subtle shadow-card">
+            <img
+              :src="isDark ? `${base}screenshots/split-diff-dark.png` : `${base}screenshots/split-diff-light.png`"
+              width="1280"
+              height="800"
+              alt="Stroll side-by-side Split Diff viewer showing base and head code panes, related files bar, and file commits"
+              class="block h-auto w-full object-cover"
+              loading="lazy"
+            />
+          </div>
+
+          <div v-else class="overflow-hidden rounded-2xl border border-border bg-code shadow-card">
             <!-- Diff viewer header + Cmd+F bar -->
             <div
               class="flex flex-wrap items-center justify-between gap-2 border-b border-border-muted bg-canvas-subtle px-4 py-2.5"
@@ -302,21 +318,42 @@ const AST_EXAMPLES = {
           <span
             class="inline-flex items-center gap-1.5 rounded-full border border-plum-border bg-plum-soft px-3 py-1 text-xs font-medium text-plum-text"
           >
-            Single-File Diff Viewer
+            Unified &amp; Split Diff Viewer
           </span>
           <h3 class="mt-3 text-2xl font-bold tracking-tight text-ink">
-            One focused file, with upstream changes pinned inline.
+            Unified or side-by-side, with moved code &amp; rich previews.
           </h3>
           <p class="mt-3 text-sm leading-relaxed text-ink-secondary sm:text-base">
-            Powered by CodeMirror 6 with warm light and deep-pine dark syntax
-            themes, collapsible unchanged context gaps, and instant in-diff search
-            (<code class="font-mono text-xs">Cmd/Ctrl + F</code>).
+            Switch seamlessly between <strong>Unified</strong> and <strong>Split</strong>
+            diffs, ignore whitespace (<code class="font-mono text-xs">-w</code>),
+            expand unchanged context, and preview rendered
+            <strong>Markdown</strong> or <strong>Image/SVG</strong> diffs inline.
           </p>
           <p class="mt-2.5 text-sm leading-relaxed text-ink-secondary sm:text-base">
-            When a file imports a type or helper modified earlier in the PR,
-            <strong>Referenced PR Context</strong> cards show its updated
-            definition right above the diff so you never lose your place.
+            <strong>Moved Code Detection</strong> spots relocated blocks with
+            one-click jump badges, while <strong>Referenced PR Context</strong>
+            cards pin upstream type changes right above the diff.
           </p>
+
+          <div class="mt-5 inline-flex rounded-xl border border-border bg-canvas-subtle p-1">
+            <button
+              v-for="t in [
+                { id: 'split', label: 'Split Diff' },
+                { id: 'context', label: 'Referenced Context' },
+              ] as const"
+              :key="t.id"
+              type="button"
+              class="rounded-lg px-3 py-1.5 text-xs font-medium transition-colors"
+              :class="
+                diffTab === t.id
+                  ? 'bg-terra text-white shadow-card'
+                  : 'text-ink-secondary hover:text-ink'
+              "
+              @click="diffTab = t.id"
+            >
+              {{ t.label }}
+            </button>
+          </div>
         </div>
       </div>
 
@@ -333,10 +370,12 @@ const AST_EXAMPLES = {
             Tree-sitter symbols and <code class="font-mono text-xl">git blame</code> on hover.
           </h3>
           <p class="mt-3 text-sm leading-relaxed text-ink-secondary sm:text-base">
-            Link a local Git checkout in Settings to unlock native Rust
-            Tree-sitter symbol resolution across TypeScript, JavaScript, Rust,
-            Python, and C# — plus <code class="font-mono text-xs">git blame</code>
-            author and commit context directly inside code hover popovers.
+            Hover any symbol to inspect its definition, docstrings, constant
+            values, and cross-file references in the current PR. Link a local
+            Git checkout in Settings to unlock native Rust Tree-sitter symbol
+            resolution across TypeScript, JavaScript, Rust, Python, and C# —
+            plus <code class="font-mono text-xs">git blame</code> author and
+            commit context directly inside hover popovers.
           </p>
 
           <div class="mt-5 flex flex-wrap gap-1.5">
@@ -469,8 +508,11 @@ const AST_EXAMPLES = {
             Draft inline comments, react, and submit without leaving Stroll.
           </h3>
           <p class="mt-3 text-sm leading-relaxed text-ink-secondary sm:text-base">
-            Add inline draft comments persisted locally while you walk the tour,
-            reply to or edit existing threads, add emoji reactions, and submit
+            Add inline draft comments or GitHub <code class="font-mono text-xs">suggestion</code>
+            blocks persisted locally, cycle through unresolved threads
+            (<code class="font-mono text-xs">T</code> / <code class="font-mono text-xs">⇧+T</code>),
+            open the comments pullout (<code class="font-mono text-xs">]</code>),
+            react with emojis, and submit
             <code class="font-mono text-xs">APPROVE</code>,
             <code class="font-mono text-xs">REQUEST_CHANGES</code>, or
             <code class="font-mono text-xs">COMMENT</code> reviews directly via
@@ -479,53 +521,89 @@ const AST_EXAMPLES = {
         </div>
       </div>
 
-      <!-- 5. Command Palette & Themes -->
+      <!-- 5. Command Palette, Cross-File Search & Themes -->
       <div class="grid items-center gap-8 lg:grid-cols-12 lg:gap-12">
         <div class="min-w-0 lg:col-span-5">
           <span
             class="inline-flex items-center gap-1.5 rounded-full border border-ochre-border bg-ochre-soft px-3 py-1 text-xs font-medium text-ochre-text"
           >
             <Command class="h-3.5 w-3.5" />
-            Command Palette &amp; Themes
+            Command Palette, Search &amp; Themes
           </span>
           <h3 class="mt-3 text-2xl font-bold tracking-tight text-ink">
-            Jump anywhere with <code class="font-mono text-xl">Cmd/Ctrl + K</code>.
+            Jump anywhere with <code class="font-mono text-xl">⌘K</code> or search every file with <code class="font-mono text-xl">⌘⇧F</code>.
           </h3>
           <p class="mt-3 text-sm leading-relaxed text-ink-secondary sm:text-base">
-            Search across PR files, line numbers, symbols, review threads, and
-            actions in milliseconds. Switch between Warm Parchment Light, Deep
-            Pine Dark, or System themes — try it right here on this page:
+            Fuzzy-jump across PR files, line numbers, symbols, review threads,
+            and actions — or search across every changed file in the PR at once.
+            Toggle <strong>Zen Mode</strong> (<code class="font-mono text-xs">Z</code>)
+            for distraction-free reading, and switch between Warm Parchment
+            Light, Deep Pine Dark, or System themes right here:
           </p>
 
-          <div class="mt-5 inline-flex rounded-xl border border-border bg-canvas-subtle p-1">
-            <button
-              v-for="t in [
-                { id: 'light', label: 'Light' },
-                { id: 'dark', label: 'Dark' },
-                { id: 'system', label: 'System' },
-              ] as const"
-              :key="t.id"
-              type="button"
-              class="rounded-lg px-3 py-1.5 text-xs font-medium transition-colors"
-              :class="
-                preference === t.id
-                  ? 'bg-terra text-white shadow-card'
-                  : 'text-ink-secondary hover:text-ink'
-              "
-              @click="setTheme(t.id)"
-            >
-              {{ t.label }}
-            </button>
+          <div class="mt-5 flex flex-wrap items-center gap-3">
+            <div class="inline-flex rounded-xl border border-border bg-canvas-subtle p-1">
+              <button
+                v-for="tab in [
+                  { id: 'palette', label: 'Command Palette' },
+                  { id: 'cross-file', label: 'Cross-File Search' },
+                ] as const"
+                :key="tab.id"
+                type="button"
+                class="rounded-lg px-3 py-1.5 text-xs font-medium transition-colors"
+                :class="
+                  searchOverlayTab === tab.id
+                    ? 'bg-terra text-white shadow-card'
+                    : 'text-ink-secondary hover:text-ink'
+                "
+                @click="searchOverlayTab = tab.id"
+              >
+                {{ tab.label }}
+              </button>
+            </div>
+
+            <div class="inline-flex rounded-xl border border-border bg-canvas-subtle p-1">
+              <button
+                v-for="t in [
+                  { id: 'light', label: 'Light' },
+                  { id: 'dark', label: 'Dark' },
+                  { id: 'system', label: 'System' },
+                ] as const"
+                :key="t.id"
+                type="button"
+                class="rounded-lg px-3 py-1.5 text-xs font-medium transition-colors"
+                :class="
+                  preference === t.id
+                    ? 'bg-terra text-white shadow-card'
+                    : 'text-ink-secondary hover:text-ink'
+                "
+                @click="setTheme(t.id)"
+              >
+                {{ t.label }}
+              </button>
+            </div>
           </div>
         </div>
 
         <div class="min-w-0 lg:col-span-7">
           <div class="overflow-hidden rounded-2xl border border-border bg-canvas-subtle shadow-card">
             <img
-              :src="`${base}screenshots/command-palette-light.png`"
-              width="1024"
-              height="633"
-              alt="Stroll Command Palette open over the diff viewer, listing PR Overview, tour steps, and quick actions"
+              :src="
+                searchOverlayTab === 'palette'
+                  ? isDark
+                    ? `${base}screenshots/command-palette-dark.png`
+                    : `${base}screenshots/command-palette-light.png`
+                  : isDark
+                    ? `${base}screenshots/cross-file-search-dark.png`
+                    : `${base}screenshots/cross-file-search-light.png`
+              "
+              width="1280"
+              height="800"
+              :alt="
+                searchOverlayTab === 'palette'
+                  ? 'Stroll Command Palette open over the diff viewer, listing PR Overview, tour steps, and quick actions'
+                  : 'Stroll Cross-File Search modal showing matches across multiple files in the PR'
+              "
               class="block h-auto w-full object-cover"
               loading="lazy"
             />
