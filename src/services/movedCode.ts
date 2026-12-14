@@ -50,12 +50,16 @@ interface CandidateMatch {
   addOffset: number
   length: number
   nonEmptyCount: number
+  nonWsChars: number
   sameFile: boolean
   lineDistance: number
 }
 
-const MIN_NON_EMPTY_LINES = 2
-const MIN_NON_WS_CHARS = 20
+const MIN_FRAGMENT_NON_EMPTY_LINES = 2
+const MIN_FRAGMENT_NON_WS_CHARS = 20
+const MIN_STANDALONE_NON_EMPTY_LINES = 4
+const MIN_STANDALONE_NON_WS_CHARS = 40
+const MAX_REGION_GAP_LINES = 5
 
 function makeLineKey(filePath: string, kind: 'del' | 'add', lineNumber: number): string {
   return `${filePath}\0${kind}\0${lineNumber}`
@@ -279,7 +283,7 @@ export function detectMovedCode(files: PRFile[]): MovedCodeIndex {
         }
 
         const effectiveLen = endTrim - startTrim
-        if (effectiveLen < MIN_NON_EMPTY_LINES) continue
+        if (effectiveLen < MIN_FRAGMENT_NON_EMPTY_LINES) continue
 
         const dStart = i + startTrim
         const aStart = hit.offset + startTrim
@@ -294,7 +298,7 @@ export function detectMovedCode(files: PRFile[]): MovedCodeIndex {
           }
         }
 
-        if (nonEmptyCount < MIN_NON_EMPTY_LINES || totalNonWsChars < MIN_NON_WS_CHARS) {
+        if (nonEmptyCount < MIN_FRAGMENT_NON_EMPTY_LINES || totalNonWsChars < MIN_FRAGMENT_NON_WS_CHARS) {
           continue
         }
 
@@ -314,6 +318,7 @@ export function detectMovedCode(files: PRFile[]): MovedCodeIndex {
           addOffset: aStart,
           length: effectiveLen,
           nonEmptyCount,
+          nonWsChars: totalNonWsChars,
           sameFile,
           lineDistance,
         })
@@ -335,7 +340,7 @@ export function detectMovedCode(files: PRFile[]): MovedCodeIndex {
 
   const usedDel = new Set<string>()
   const usedAdd = new Set<string>()
-  let blockCount = 0
+  const selected: CandidateMatch[] = []
 
   for (const cand of candidates) {
     let conflict = false
@@ -350,43 +355,156 @@ export function detectMovedCode(files: PRFile[]): MovedCodeIndex {
     }
     if (conflict) continue
 
-    blockCount += 1
-    const moveId = `move-${blockCount}`
-    const delRun = delRuns[cand.delRunIdx]
-    const addRun = addRuns[cand.addRunIdx]
-    const delStartLine = delRun.lines[cand.delOffset].lineNumber
-    const addStartLine = addRun.lines[cand.addOffset].lineNumber
-
     for (let k = 0; k < cand.length; k += 1) {
       usedDel.add(`${cand.delRunIdx}:${cand.delOffset + k}`)
       usedAdd.add(`${cand.addRunIdx}:${cand.addOffset + k}`)
+    }
+    selected.push(cand)
+  }
 
-      const dLine = delRun.lines[cand.delOffset + k]
-      const aLine = addRun.lines[cand.addOffset + k]
+  const regions = coalesceMovedRegions(selected, delRuns, addRuns)
+  let blockCount = 0
 
-      deletedLines.set(makeLineKey(dLine.filePath, 'del', dLine.lineNumber), {
-        moveId,
-        isBlockStart: k === 0,
-        blockLength: cand.length,
-        peerPath: aLine.filePath,
-        peerStartLine: addStartLine,
-        peerLine: aLine.lineNumber,
-        peerSide: 'RIGHT',
-      })
+  for (const region of regions) {
+    blockCount += 1
+    const moveId = `move-${blockCount}`
+    const first = region.blocks[0]
+    const firstDelRun = delRuns[first.delRunIdx]
+    const firstAddRun = addRuns[first.addRunIdx]
+    const delStartLine = firstDelRun.lines[first.delOffset].lineNumber
+    const addStartLine = firstAddRun.lines[first.addOffset].lineNumber
 
-      addedLines.set(makeLineKey(aLine.filePath, 'add', aLine.lineNumber), {
-        moveId,
-        isBlockStart: k === 0,
-        blockLength: cand.length,
-        peerPath: dLine.filePath,
-        peerStartLine: delStartLine,
-        peerLine: dLine.lineNumber,
-        peerSide: 'LEFT',
-      })
+    for (let bIdx = 0; bIdx < region.blocks.length; bIdx += 1) {
+      const cand = region.blocks[bIdx]
+      const delRun = delRuns[cand.delRunIdx]
+      const addRun = addRuns[cand.addRunIdx]
+
+      for (let k = 0; k < cand.length; k += 1) {
+        const dLine = delRun.lines[cand.delOffset + k]
+        const aLine = addRun.lines[cand.addOffset + k]
+        const isRegionStart = bIdx === 0 && k === 0
+
+        deletedLines.set(makeLineKey(dLine.filePath, 'del', dLine.lineNumber), {
+          moveId,
+          isBlockStart: isRegionStart,
+          blockLength: region.totalLength,
+          peerPath: aLine.filePath,
+          peerStartLine: addStartLine,
+          peerLine: aLine.lineNumber,
+          peerSide: 'RIGHT',
+        })
+
+        addedLines.set(makeLineKey(aLine.filePath, 'add', aLine.lineNumber), {
+          moveId,
+          isBlockStart: isRegionStart,
+          blockLength: region.totalLength,
+          peerPath: dLine.filePath,
+          peerStartLine: delStartLine,
+          peerLine: dLine.lineNumber,
+          peerSide: 'LEFT',
+        })
+      }
     }
   }
 
   return { deletedLines, addedLines, blockCount }
+}
+
+interface MovedRegion {
+  blocks: CandidateMatch[]
+  totalLength: number
+  totalNonEmpty: number
+  totalNonWsChars: number
+  lastDelEnd: number
+  lastAddEnd: number
+}
+
+/**
+ * Groups nearby monotonic moved sub-blocks between the same (delFile, addFile)
+ * pair into single regions so small in-block edits don't produce repeated badges,
+ * and drops isolated regions below the standalone size threshold.
+ */
+function coalesceMovedRegions(
+  selected: CandidateMatch[],
+  delRuns: DiffRun[],
+  addRuns: DiffRun[],
+): MovedRegion[] {
+  const buckets = new Map<string, CandidateMatch[]>()
+  for (const cand of selected) {
+    const key = `${delRuns[cand.delRunIdx].filePath}\0${addRuns[cand.addRunIdx].filePath}`
+    let list = buckets.get(key)
+    if (!list) {
+      list = []
+      buckets.set(key, list)
+    }
+    list.push(cand)
+  }
+
+  const validRegions: MovedRegion[] = []
+
+  for (const bucket of buckets.values()) {
+    bucket.sort((a, b) => {
+      const aDelStart = delRuns[a.delRunIdx].lines[a.delOffset].lineNumber
+      const bDelStart = delRuns[b.delRunIdx].lines[b.delOffset].lineNumber
+      return aDelStart - bDelStart
+    })
+
+    const openRegions: MovedRegion[] = []
+
+    for (const cand of bucket) {
+      const delRun = delRuns[cand.delRunIdx]
+      const addRun = addRuns[cand.addRunIdx]
+      const delStart = delRun.lines[cand.delOffset].lineNumber
+      const delEnd = delRun.lines[cand.delOffset + cand.length - 1].lineNumber
+      const addStart = addRun.lines[cand.addOffset].lineNumber
+      const addEnd = addRun.lines[cand.addOffset + cand.length - 1].lineNumber
+
+      let target: MovedRegion | null = null
+      for (let r = openRegions.length - 1; r >= 0; r -= 1) {
+        const reg = openRegions[r]
+        const delGap = delStart - reg.lastDelEnd - 1
+        const addGap = addStart - reg.lastAddEnd - 1
+        if (
+          delGap >= 0 &&
+          delGap <= MAX_REGION_GAP_LINES &&
+          addGap >= 0 &&
+          addGap <= MAX_REGION_GAP_LINES
+        ) {
+          target = reg
+          break
+        }
+      }
+
+      if (target) {
+        target.blocks.push(cand)
+        target.totalLength += cand.length
+        target.totalNonEmpty += cand.nonEmptyCount
+        target.totalNonWsChars += cand.nonWsChars
+        target.lastDelEnd = delEnd
+        target.lastAddEnd = addEnd
+      } else {
+        openRegions.push({
+          blocks: [cand],
+          totalLength: cand.length,
+          totalNonEmpty: cand.nonEmptyCount,
+          totalNonWsChars: cand.nonWsChars,
+          lastDelEnd: delEnd,
+          lastAddEnd: addEnd,
+        })
+      }
+    }
+
+    for (const reg of openRegions) {
+      if (
+        reg.totalNonEmpty >= MIN_STANDALONE_NON_EMPTY_LINES &&
+        reg.totalNonWsChars >= MIN_STANDALONE_NON_WS_CHARS
+      ) {
+        validRegions.push(reg)
+      }
+    }
+  }
+
+  return validRegions
 }
 
 /**
