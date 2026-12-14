@@ -134,6 +134,10 @@ watch(
   () => [review.activeView, review.currentStep?.file.path] as const,
   ([nextView], [prevView]) => {
     if (nextView === 'overview' && prevView === 'overview') return
+    if (review.focusedLine || review.focusedFileComments) {
+      cancelSmoothScroll()
+      return
+    }
     resetPreviewScroll()
   },
 )
@@ -330,6 +334,21 @@ function handleKeydown(e: KeyboardEvent) {
   } else if (e.key === '[') {
     e.preventDefault()
     review.sidebarOpen = !review.sidebarOpen
+  } else if (e.key === ']') {
+    if (review.activeView === 'step' && review.currentStep) {
+      e.preventDefault()
+      review.toggleCommentPullout()
+    }
+  } else if (e.key === 't') {
+    if (review.orderedUnresolvedThreads.length > 0) {
+      e.preventDefault()
+      review.nextUnresolvedThread()
+    }
+  } else if (e.key === 'T') {
+    if (review.orderedUnresolvedThreads.length > 0) {
+      e.preventDefault()
+      review.prevUnresolvedThread()
+    }
   } else if (e.key === 'z' || e.key === 'Z') {
     e.preventDefault()
     review.toggleZenMode()
@@ -556,7 +575,7 @@ onBeforeUnmount(() => {
           <PROverview v-if="review.pr && review.activeView === 'overview'" />
 
           <template v-else-if="review.currentStep">
-            <Transition :name="stepTransitionName">
+            <Transition :name="stepTransitionName" mode="out-in">
               <DiffViewer :key="review.currentStep.file.path" :step="review.currentStep" />
             </Transition>
 

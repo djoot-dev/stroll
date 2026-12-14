@@ -593,7 +593,12 @@ function handleHeadImageLoad(e: Event) {
 }
 
 // ── Pullout layout ───────────────────────────────────────────────────────────
-const commentPulloutOpen = ref(false)
+const commentPulloutOpen = computed({
+  get: () => review.commentPulloutOpen,
+  set: (next: boolean) => {
+    review.toggleCommentPullout(next)
+  },
+})
 const isPulloutOverlay = ref(true)
 const pulloutTop = ref(0)
 const pulloutHeight = ref(0)
@@ -649,7 +654,11 @@ async function jumpToFileCommentsSection(): Promise<void> {
   el?.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'smooth' })
 }
 
-async function scrollToSourceLine(targetLine: number, side?: DiffSide): Promise<boolean> {
+async function scrollToSourceLine(
+  targetLine: number,
+  side?: DiffSide,
+  behavior: ScrollBehavior = 'smooth',
+): Promise<boolean> {
   const line = findDiffLine(targetLine, side)
   if (!line) return false
 
@@ -657,7 +666,7 @@ async function scrollToSourceLine(targetLine: number, side?: DiffSide): Promise<
   await nextTick()
   const row = findLineRow(line.key)
   if (!row) return false
-  row.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'smooth' })
+  row.scrollIntoView({ block: 'center', inline: 'nearest', behavior })
   flashLineKey.value = line.key
   if (flashLineTimer) clearTimeout(flashLineTimer)
   flashLineTimer = setTimeout(() => {
@@ -712,12 +721,18 @@ async function jumpFromHunkToPreview(seg: DiffSegment) {
   }, 1800)
 }
 
-async function revealFocusedLine() {
+let skipSavedScrollRestore = false
+
+async function revealFocusedLine(instant = false) {
   const target = review.focusedLine
   if (!target || target.path !== props.step.file.path) return
   if (allDiffLines.value.length === 0 || !diffSurfaceRef.value) return
 
-  const revealed = await scrollToSourceLine(target.line, target.side)
+  skipSavedScrollRestore = true
+  if (instant && typeof requestAnimationFrame === 'function') {
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+  }
+  const revealed = await scrollToSourceLine(target.line, target.side, instant ? 'auto' : 'smooth')
   if (!revealed || review.focusedLine?.path !== target.path) {
     if (!revealed) review.focusedLine = null
     return
@@ -818,8 +833,25 @@ watch(
 
 watch(
   () => [review.focusedLine, allDiffLines.value] as const,
-  () => void revealFocusedLine(),
+  () => void revealFocusedLine(false),
+  { flush: 'post' },
+)
+
+watch(
+  () => review.focusedFileComments,
+  (target) => {
+    if (!target || target.path !== props.step.file.path) return
+    review.focusedFileComments = null
+    void jumpToFileCommentsSection()
+  },
   { immediate: true, flush: 'post' },
+)
+
+watch(
+  () => review.commentPulloutOpen,
+  () => {
+    void nextTick(updatePulloutLayout)
+  },
 )
 
 onMounted(() => {
@@ -860,16 +892,18 @@ onMounted(() => {
     compactHeaderResizeObserver.observe(compactEl)
   }
 
-  if (!review.focusedLine) {
+  if (!skipSavedScrollRestore && !review.focusedLine && !review.focusedFileComments) {
     const savedScrollTop = review.getStepScrollTop(props.step.file.path)
     if (savedScrollTop > 0 && headerScrollEl) {
       void nextTick().then(() => {
-        headerScrollEl?.scrollTo({ top: savedScrollTop })
+        if (!skipSavedScrollRestore) {
+          headerScrollEl?.scrollTo({ top: savedScrollTop })
+        }
       })
     }
   }
 
-  void revealFocusedLine()
+  void revealFocusedLine(true)
 })
 
 onBeforeUnmount(() => {

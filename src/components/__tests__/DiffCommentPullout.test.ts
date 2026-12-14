@@ -335,4 +335,53 @@ describe('DiffCommentPullout', () => {
 
     app.unmount()
   })
+
+  it('switches to All PR scope, groups threads by file, highlights current file, and jumps across files', async () => {
+    const review = useReviewStore()
+    await review.loadMockPR()
+    const currentPath = 'src/services/rateLimiter.ts'
+    const goToThreadSpy = vi.spyOn(review, 'goToThread')
+
+    const root: MockNode = { type: 'root', props: {}, children: [] }
+    const app = createApp(ClientDiffCommentPullout, {
+      open: true,
+      filePath: currentPath,
+      threads: review.pr!.threads.filter((t) => t.path === currentPath),
+      drafts: [],
+      isLineReachable: () => true,
+      isOverlay: false,
+      panelTop: 50,
+      panelHeight: 700,
+    })
+    app.provide(ssrContextKey, {})
+    app.mount(root)
+    await nextTick()
+
+    // Starts in 'file' scope: only 1 thread on rateLimiter.ts
+    expect(findAll(root, (n) => n.props['data-testid'] === 'pullout-thread-item')).toHaveLength(1)
+
+    // Switch to 'All PR' scope
+    const prScopeBtn = findAll(root, (n) => n.props['data-testid'] === 'pullout-scope-pr')[0]!
+    ;(prScopeBtn.props.onClick as () => void)()
+    await nextTick()
+
+    expect(review.commentPulloutScope).toBe('pr')
+    const groups = findAll(root, (n) => n.props['data-testid'] === 'pullout-file-group')
+    expect(groups).toHaveLength(3)
+    expect(groups.some((g) => g.props['data-current-file'] === 'true')).toBe(true)
+
+    // Orphaned file thread has a disabled jump badge
+    const disabledJumps = findAll(root, (n) => n.props['data-testid'] === 'pullout-jump-disabled')
+    expect(disabledJumps).toHaveLength(1)
+
+    // Clicking jump on the docs/webhooks.md thread (first in tour order) calls review.goToThread
+    const jumpBtns = findAll(root, (n) => n.props['data-testid'] === 'pullout-jump-btn')
+    expect(jumpBtns).toHaveLength(2)
+    ;(jumpBtns[0]!.props.onClick as () => void)()
+    expect(goToThreadSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'thread-mock-docs', path: 'docs/webhooks.md' }),
+    )
+
+    app.unmount()
+  })
 })

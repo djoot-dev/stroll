@@ -1206,6 +1206,56 @@ describe('useReviewStore tour start state', () => {
     expect(store.focusedLine).toEqual({ path: targetPath, line: 42 })
   })
 
+  it('orders navigable unresolved threads by tour order and steps across files with wrap-around', async () => {
+    const store = useReviewStore()
+    await store.loadMockPR()
+
+    // Mock PR has 3 threads: 2 on files in the tour (docs/webhooks.md precedes rateLimiter.ts
+    // in bottom-up tour order) + 1 orphaned (src/legacy/oldDispatcher.ts)
+    expect(store.orderedUnresolvedThreads.map((t) => t.id)).toEqual([
+      'thread-mock-docs',
+      'thread-mock-1',
+    ])
+    expect(store.activeUnresolvedThreadIndex).toBe(-1)
+
+    // Stepping forward from Overview lands on first navigable unresolved thread
+    store.nextUnresolvedThread()
+    expect(store.activeView).toBe('step')
+    expect(store.currentStep?.file.path).toBe('docs/webhooks.md')
+    expect(store.activeThreadId).toBe('thread-mock-docs')
+    expect(store.activeUnresolvedThreadIndex).toBe(0)
+    expect(store.focusedLine).toEqual({
+      path: 'docs/webhooks.md',
+      line: 13,
+      side: 'RIGHT',
+    })
+
+    // Next advances to second unresolved thread in another file
+    store.nextUnresolvedThread()
+    expect(store.currentStep?.file.path).toBe('src/services/rateLimiter.ts')
+    expect(store.activeThreadId).toBe('thread-mock-1')
+    expect(store.activeUnresolvedThreadIndex).toBe(1)
+
+    // Next wraps around to the first unresolved thread
+    store.nextUnresolvedThread()
+    expect(store.activeThreadId).toBe('thread-mock-docs')
+    expect(store.activeUnresolvedThreadIndex).toBe(0)
+
+    // Prev wraps backwards to the last unresolved thread
+    store.prevUnresolvedThread()
+    expect(store.activeThreadId).toBe('thread-mock-1')
+    expect(store.activeUnresolvedThreadIndex).toBe(1)
+
+    // Pullout state helpers
+    expect(store.commentPulloutOpen).toBe(false)
+    expect(store.commentPulloutScope).toBe('file')
+    store.openCommentPullout('pr')
+    expect(store.commentPulloutOpen).toBe(true)
+    expect(store.commentPulloutScope).toBe('pr')
+    store.toggleCommentPullout()
+    expect(store.commentPulloutOpen).toBe(false)
+  })
+
   it('initializes ignoreWhitespace from settings.ignoreWhitespaceDefault and clears cache', async () => {
     const settings = useSettingsStore()
     await settings.init()

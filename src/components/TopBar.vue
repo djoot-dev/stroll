@@ -14,6 +14,7 @@ import {
   KeyRound,
   Link2,
   Maximize2,
+  MessageSquare,
   Moon,
   MoreHorizontal,
   PanelLeftClose,
@@ -139,6 +140,19 @@ function handleOpenOnGitHub() {
 function handleRefreshPR() {
   if (!review.pr || review.pr.isMock || review.isRefreshingPR) return
   void review.refreshCurrentPR()
+}
+
+function handleThreadStepperSummaryClick() {
+  if (review.activeView === 'overview') {
+    review.nextUnresolvedThread()
+    review.openCommentPullout('pr')
+    return
+  }
+  if (review.commentPulloutOpen && review.commentPulloutScope === 'pr') {
+    review.toggleCommentPullout(false)
+  } else {
+    review.openCommentPullout('pr')
+  }
 }
 </script>
 
@@ -336,6 +350,56 @@ function handleRefreshPR() {
           <SkipForward class="h-3.5 w-3.5 text-terra" />
           <span class="hidden xl:inline text-[11px]">Next unreviewed</span>
         </button>
+
+        <!-- PR-wide Unresolved Thread Stepper -->
+        <div
+          v-if="review.orderedUnresolvedThreads.length > 0"
+          data-testid="thread-stepper"
+          role="group"
+          aria-label="Unresolved threads across PR"
+          class="inline-flex shrink-0 items-center overflow-hidden rounded-lg border border-ochre-border bg-ochre-soft/70 text-ochre-text"
+        >
+          <button
+            type="button"
+            data-testid="thread-stepper-prev"
+            aria-label="Previous unresolved thread"
+            title="Previous unresolved thread (⇧+T)"
+            class="inline-flex items-center justify-center px-1.5 py-1 transition-colors hover:bg-ochre-soft"
+            @click="review.prevUnresolvedThread()"
+          >
+            <ChevronLeft class="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            data-testid="thread-stepper-summary"
+            :title="
+              review.activeUnresolvedThreadIndex >= 0
+                ? `Unresolved thread ${review.activeUnresolvedThreadIndex + 1} of ${review.orderedUnresolvedThreads.length} · Click to toggle All PR comments (])`
+                : `${review.orderedUnresolvedThreads.length} unresolved thread${review.orderedUnresolvedThreads.length === 1 ? '' : 's'} across PR · Click to open All PR comments (])`
+            "
+            class="inline-flex items-center gap-1 border-x border-ochre-border/60 px-2 py-1 font-mono text-[11px] font-semibold transition-colors hover:bg-ochre-soft"
+            @click="handleThreadStepperSummaryClick"
+          >
+            <MessageSquare class="h-3 w-3 shrink-0" />
+            <span v-if="review.activeUnresolvedThreadIndex >= 0" class="tabular-nums">
+              {{ review.activeUnresolvedThreadIndex + 1 }}/{{ review.orderedUnresolvedThreads.length }}
+            </span>
+            <span v-else class="inline-flex items-center gap-1 tabular-nums">
+              <span>{{ review.orderedUnresolvedThreads.length }}</span>
+              <span class="hidden font-sans text-[10.5px] font-medium xl:inline">unresolved</span>
+            </span>
+          </button>
+          <button
+            type="button"
+            data-testid="thread-stepper-next"
+            aria-label="Next unresolved thread"
+            title="Next unresolved thread (T)"
+            class="inline-flex items-center justify-center px-1.5 py-1 transition-colors hover:bg-ochre-soft"
+            @click="review.nextUnresolvedThread()"
+          >
+            <ChevronRight class="h-3.5 w-3.5" />
+          </button>
+        </div>
       </div>
 
       <!-- Right: Command Palette, Overflow Menu, Finish Review -->
