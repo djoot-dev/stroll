@@ -4,6 +4,7 @@ import {
   parseChecklistProgress,
   renderSafeMarkdown,
   renderSafeMarkdownBlocks,
+  resolveRelativeRepoPath,
   toggleChecklistItem,
 } from '../markdown'
 
@@ -316,5 +317,115 @@ describe('renderSafeMarkdownBlocks', () => {
       ['heading', 4, 4],
       ['paragraph', 6, 6],
     ])
+  })
+})
+
+describe('markdown image rendering', () => {
+  it('renders safe HTML <img> tags with sanitized dimensions and strips event handlers', () => {
+    const md =
+      '<img width="640" height="360" alt="Dashboard screenshot" title="After fix" src="https://github.com/user-attachments/assets/abc-123" onerror="alert(1)" style="position:fixed" />'
+    const html = renderSafeMarkdown(md)
+
+    expect(html).toContain('<img ')
+    expect(html).toContain('src="https://github.com/user-attachments/assets/abc-123"')
+    expect(html).toContain('alt="Dashboard screenshot"')
+    expect(html).toContain('title="After fix"')
+    expect(html).toContain('style="width: 640px; max-height: 360px"')
+    expect(html).toContain('data-md-image="1"')
+    expect(html).not.toContain('onerror')
+    expect(html).not.toContain('position:fixed')
+  })
+
+  it('renders multi-line HTML <img> and <picture> wrappers safely', () => {
+    const md = [
+      '<picture>',
+      '  <source media="(prefers-color-scheme: dark)" srcset="https://example.com/dark.png">',
+      '  <img alt="Architecture" width="50%" src="https://example.com/light.png?a=1&b=2">',
+      '</picture>',
+    ].join('\n')
+    const html = renderSafeMarkdown(md)
+
+    expect(html).toContain('src="https://example.com/light.png?a=1&amp;b=2"')
+    expect(html).toContain('alt="Architecture"')
+    expect(html).toContain('style="width: 50%"')
+    expect(html).not.toContain('&lt;picture')
+  })
+
+  it('rejects unsafe protocols and invalid dimensions in HTML <img> tags', () => {
+    const badProto = renderSafeMarkdown('<img src="javascript:alert(1)" alt="bad" />')
+    expect(badProto).not.toContain('<img ')
+
+    const badDim = renderSafeMarkdown(
+      '<img src="https://example.com/ok.png" width="999999" height="calc(100px)" alt="ok" />',
+    )
+    expect(badDim).toContain('<img ')
+    expect(badDim).not.toContain('style=')
+  })
+
+  it('renders inline markdown images with titles and angle-bracket URLs', () => {
+    const md =
+      '![Chart](https://example.com/chart.png "Latency p99") and ![Spaces](<https://example.com/my diagram.png> \'Flow\')'
+    const html = renderSafeMarkdown(md)
+
+    expect(html).toContain('src="https://example.com/chart.png"')
+    expect(html).toContain('alt="Chart"')
+    expect(html).toContain('title="Latency p99"')
+    expect(html).toContain('src="https://example.com/my diagram.png"')
+    expect(html).toContain('title="Flow"')
+  })
+
+  it('renders reference-style images (full, collapsed, shortcut) and strips definitions while keeping line numbers', () => {
+    const md = [
+      '# Overview',
+      '',
+      '![System Diagram][arch] ![Badge][] ![Logo]',
+      '',
+      '[arch]: https://example.com/arch.png "System Architecture"',
+      '[badge]: https://example.com/badge.svg',
+      '[logo]: <https://example.com/logo v2.png> \'Brand Logo\'',
+      '',
+      'After defs on line 9',
+    ].join('\n')
+
+    const blocks = renderSafeMarkdownBlocks(md)
+    expect(blocks.map((b) => [b.kind, b.startLine, b.endLine])).toEqual([
+      ['heading', 1, 1],
+      ['paragraph', 3, 3],
+      ['paragraph', 9, 9],
+    ])
+
+    const paraHtml = blocks[1].html
+    expect(paraHtml).toContain('src="https://example.com/arch.png"')
+    expect(paraHtml).toContain('title="System Architecture"')
+    expect(paraHtml).toContain('src="https://example.com/badge.svg"')
+    expect(paraHtml).toContain('src="https://example.com/logo v2.png"')
+    expect(paraHtml).toContain('title="Brand Logo"')
+    expect(blocks.map((b) => b.html).join('')).not.toContain('[arch]:')
+  })
+
+  it('resolves relative image paths safely against filePath and repo/commit context', () => {
+    expect(resolveRelativeRepoPath('./assets/flow.png', 'docs/webhooks.md')).toBe('docs/assets/flow.png')
+    expect(resolveRelativeRepoPath('../img/logo.svg', 'docs/guides/intro.md')).toBe('docs/img/logo.svg')
+    expect(resolveRelativeRepoPath('/public/banner.png', 'docs/webhooks.md')).toBe('public/banner.png')
+    expect(resolveRelativeRepoPath('../../outside.png', 'docs/webhooks.md')).toBeNull()
+    expect(resolveRelativeRepoPath('javascript:alert(1)', 'docs/webhooks.md')).toBeNull()
+    expect(resolveRelativeRepoPath('//evil.com/x.png', 'docs/webhooks.md')).toBeNull()
+
+    const html = renderSafeMarkdown('![Flow](./assets/flow.png "Webhook flow")', {
+      repoContext: { owner: 'acme', repo: 'stroll' },
+      imageContext: {
+        filePath: 'docs/webhooks.md',
+        refOid: 'abc1234',
+        side: 'head',
+      },
+    })
+
+    expect(html).toContain(
+      'src="https://raw.githubusercontent.com/acme/stroll/abc1234/docs/assets/flow.png"',
+    )
+    expect(html).toContain('data-md-repo-path="docs/assets/flow.png"')
+    expect(html).toContain('data-md-ref-oid="abc1234"')
+    expect(html).toContain('data-md-side="head"')
+    expect(html).toContain('title="Webhook flow"')
   })
 })

@@ -6,6 +6,7 @@ import {
   tableAlignmentClass,
   type MarkdownBlock,
   type MarkdownListItemBlock,
+  type MarkdownRenderOptions,
   type MarkdownTableRowBlock,
 } from '@/services/markdown'
 import type { DiffSide, FileChangeStatus } from '@/types/pr'
@@ -45,6 +46,14 @@ export interface BuildMarkdownDiffOptions {
   status: FileChangeStatus
   segments: DiffSegment[]
   repoContext?: { owner: string; repo: string }
+  imageContext?: {
+    filePath?: string
+    previousFilePath?: string
+    baseRefOid?: string
+    headRefOid?: string
+    owner?: string
+    repo?: string
+  }
 }
 
 interface ChangeCluster {
@@ -607,11 +616,40 @@ function emitMatchedGroup(
 }
 
 export function buildMarkdownDiffBlocks(options: BuildMarkdownDiffOptions): MarkdownDiffBlock[] {
-  const { baseContent, headContent, status, segments, repoContext } = options
-  const mdOpts = repoContext ? { repoContext } : undefined
+  const { baseContent, headContent, status, segments, repoContext, imageContext } = options
+  const baseMdOpts: MarkdownRenderOptions | undefined =
+    repoContext || imageContext
+      ? {
+          repoContext,
+          imageContext: imageContext
+            ? {
+                filePath: imageContext.previousFilePath ?? imageContext.filePath,
+                refOid: imageContext.baseRefOid,
+                owner: imageContext.owner ?? repoContext?.owner,
+                repo: imageContext.repo ?? repoContext?.repo,
+                side: 'base',
+              }
+            : undefined,
+        }
+      : undefined
+  const headMdOpts: MarkdownRenderOptions | undefined =
+    repoContext || imageContext
+      ? {
+          repoContext,
+          imageContext: imageContext
+            ? {
+                filePath: imageContext.filePath,
+                refOid: imageContext.headRefOid,
+                owner: imageContext.owner ?? repoContext?.owner,
+                repo: imageContext.repo ?? repoContext?.repo,
+                side: 'head',
+              }
+            : undefined,
+        }
+      : undefined
 
   if (status === 'deleted') {
-    const baseBlocks = renderSafeMarkdownBlocks(baseContent ?? '', mdOpts)
+    const baseBlocks = renderSafeMarkdownBlocks(baseContent ?? '', baseMdOpts)
     return baseBlocks.map((b, idx) => ({
       id: `del-${idx}`,
       changeKind: 'removed',
@@ -623,7 +661,7 @@ export function buildMarkdownDiffBlocks(options: BuildMarkdownDiffOptions): Mark
   }
 
   if (status === 'added' || (!baseContent && headContent)) {
-    const headBlocks = renderSafeMarkdownBlocks(headContent ?? '', mdOpts)
+    const headBlocks = renderSafeMarkdownBlocks(headContent ?? '', headMdOpts)
     return headBlocks.map((b, idx) => ({
       id: `add-${idx}`,
       changeKind: 'added',
@@ -634,8 +672,8 @@ export function buildMarkdownDiffBlocks(options: BuildMarkdownDiffOptions): Mark
     }))
   }
 
-  const headBlocks = renderSafeMarkdownBlocks(headContent ?? '', mdOpts)
-  const baseBlocks = renderSafeMarkdownBlocks(baseContent ?? '', mdOpts)
+  const headBlocks = renderSafeMarkdownBlocks(headContent ?? '', headMdOpts)
+  const baseBlocks = renderSafeMarkdownBlocks(baseContent ?? '', baseMdOpts)
   const { clusters, addedNewLines, removedOldLines, allLines } = buildChangeClusters(segments)
 
   if (addedNewLines.size === 0 && removedOldLines.size === 0) {

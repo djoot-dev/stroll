@@ -2,6 +2,7 @@
 import { Code2, MessageSquare, MessageSquarePlus, Pencil, Trash2 } from '@lucide/vue'
 import { computed, ref } from 'vue'
 import { useMarkdownDom } from '@/composables/useMarkdownDom'
+import type { MarkdownImageContext } from '@/services/markdown'
 import type { MarkdownDiffBlock, MarkdownDiffLineAnchor } from '@/services/markdownDiff'
 import type { DiffSide, DraftComment, ReviewThread } from '@/types/pr'
 import CommentComposer from './CommentComposer.vue'
@@ -11,6 +12,7 @@ import ReviewThreadCard from './ReviewThreadCard.vue'
 const props = defineProps<{
   blocks: MarkdownDiffBlock[]
   plainSource: string
+  imageContext?: MarkdownImageContext
   showChanges: boolean
   threads: ReviewThread[]
   drafts: DraftComment[]
@@ -83,7 +85,7 @@ async function handleBlockBodyClick(event: MouseEvent, block: MarkdownDiffBlock)
 
   if (block.changeKind === 'unchanged' || !block.jumpAnchor) return
   const target = event.target as HTMLElement | null
-  if (target?.closest('a, button, input, textarea, video')) return
+  if (target?.closest('a, button, input, textarea, video, img')) return
   const selection = typeof window !== 'undefined' ? window.getSelection()?.toString() : ''
   if (selection) return
 
@@ -123,6 +125,7 @@ function blockContainerClass(block: MarkdownDiffBlock): string {
     <MarkdownContent
       v-if="!showChanges"
       :content="plainSource"
+      :image-context="imageContext"
     />
 
     <div

@@ -6,6 +6,7 @@ import DiffViewer from '@/components/DiffViewer.vue'
 import FinishReviewModal from '@/components/FinishReviewModal.vue'
 import InboxPeekDrawer from '@/components/InboxPeekDrawer.vue'
 import KeyboardShortcutsBar from '@/components/KeyboardShortcutsBar.vue'
+import MarkdownImageLightbox from '@/components/MarkdownImageLightbox.vue'
 import PRInboxView from '@/components/PRInboxView.vue'
 import PRLoaderModal from '@/components/PRLoaderModal.vue'
 import PRLoadingOverlay from '@/components/PRLoadingOverlay.vue'
@@ -679,4 +680,5 @@ onBeforeUnmount(() => {
   <PRLoaderModal />
   <PRLoadingOverlay />
   <FinishReviewModal />
+  <MarkdownImageLightbox />
 </template>
