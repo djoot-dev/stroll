@@ -138,15 +138,23 @@ describe('detectMovedCode', () => {
     const file = makeFile({
       path: 'src/order.ts',
       patch: [
-        '@@ -1,6 +1,6 @@',
+        '@@ -1,8 +1,8 @@',
         '-const alpha = computeAlpha(input)',
-        '-const alphaCheck = validateAlpha(alpha)',
+        '-const alphaNorm = normalizeAlpha(alpha)',
+        '-const alphaCheck = validateAlpha(alphaNorm)',
+        '-const alphaOut = formatAlpha(alphaCheck)',
         '-const beta = computeBeta(input)',
-        '-const betaCheck = validateBeta(beta)',
+        '-const betaNorm = normalizeBeta(beta)',
+        '-const betaCheck = validateBeta(betaNorm)',
+        '-const betaOut = formatBeta(betaCheck)',
         '+const beta = computeBeta(input)',
-        '+const betaCheck = validateBeta(beta)',
+        '+const betaNorm = normalizeBeta(beta)',
+        '+const betaCheck = validateBeta(betaNorm)',
+        '+const betaOut = formatBeta(betaCheck)',
         '+const alpha = computeAlpha(input)',
-        '+const alphaCheck = validateAlpha(alpha)',
+        '+const alphaNorm = normalizeAlpha(alpha)',
+        '+const alphaCheck = validateAlpha(alphaNorm)',
+        '+const alphaOut = formatAlpha(alphaCheck)',
       ].join('\n'),
     })
 
@@ -202,7 +210,7 @@ describe('detectMovedCode', () => {
     expect(index.blockCount).toBe(0)
   })
 
-  it('detects unchanged sub-blocks when a moved function has an edit in the middle', () => {
+  it('coalesces unchanged sub-blocks into one moved region when a moved function has an edit in the middle', () => {
     const file = makeFile({
       path: 'src/refactor.ts',
       patch: [
@@ -224,9 +232,9 @@ describe('detectMovedCode', () => {
     })
 
     const index = detectMovedCode([file])
-    expect(index.blockCount).toBe(2)
+    expect(index.blockCount).toBe(1)
 
-    // First 2 lines moved
+    // First 2 lines moved and show the region badge
     expect(
       getMovedLineInfo(index, 'src/refactor.ts', {
         type: 'add',
@@ -244,14 +252,36 @@ describe('detectMovedCode', () => {
       }),
     ).toBeUndefined()
 
-    // Trailing 2 lines moved
-    expect(
-      getMovedLineInfo(index, 'src/refactor.ts', {
-        type: 'add',
-        oldLineNumber: null,
-        newLineNumber: 28,
-      })?.isBlockStart,
-    ).toBe(true)
+    // Trailing 2 lines are still marked moved, but share the first badge instead of adding a second one
+    const trailing = getMovedLineInfo(index, 'src/refactor.ts', {
+      type: 'add',
+      oldLineNumber: null,
+      newLineNumber: 28,
+    })
+    expect(trailing).toBeDefined()
+    expect(trailing?.isBlockStart).toBe(false)
+    expect(trailing?.peerStartLine).toBe(1)
+  })
+
+  it('ignores isolated small blocks below the standalone threshold', () => {
+    const file = makeFile({
+      path: 'src/small.ts',
+      patch: [
+        '@@ -1,4 +1,1 @@',
+        '-const firstItem = readConfigValue("first")',
+        '-const secondItem = readConfigValue("second")',
+        '-const thirdItem = readConfigValue("third")',
+        ' export const KEEP = true',
+        '@@ -25,1 +22,4 @@',
+        ' export const FOOTER = true',
+        '+const firstItem = readConfigValue("first")',
+        '+const secondItem = readConfigValue("second")',
+        '+const thirdItem = readConfigValue("third")',
+      ].join('\n'),
+    })
+
+    const index = detectMovedCode([file])
+    expect(index.blockCount).toBe(0)
   })
 
   it('skips binary files and pure renames', () => {
