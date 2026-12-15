@@ -271,7 +271,7 @@ function extractBraceStyleDeclarations(
     }
 
     // Multi-line selector continuation (e.g. `.btn-primary,` or `.card`)
-    if (trimmed.endsWith(',') || /^\s*[.#&:\[*]/.test(mLine)) {
+    if (trimmed.endsWith(',') || /^\s*[.#&:[*]/.test(mLine)) {
       if (pendingSelectorStart === null) pendingSelectorStart = i
     } else {
       pendingSelectorStart = null

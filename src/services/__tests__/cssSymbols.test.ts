@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest'
 import {
   buildPRSymbolIndex,
   createHoverableSymbols,
-  findUsagesInPR,
   resolveHoverSymbol,
 } from '@/services/codeContext'
 import { highlightLinesWithCodeMirror } from '@/services/highlighter'
