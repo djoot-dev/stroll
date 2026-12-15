@@ -19,6 +19,7 @@ import {
 } from '@lucide/vue'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import SelectDropdown from '@/components/SelectDropdown.vue'
+import StrollSteppingTrail from '@/components/StrollSteppingTrail.vue'
 import TourStepItem from '@/components/TourStepItem.vue'
 import { getOverviewConversationCounts } from '@/services/conversation'
 import { LAYER_META } from '@/services/readingOrder'
@@ -176,7 +177,7 @@ onBeforeUnmount(stopResize)
  */
 function revealActiveStep(behavior: ScrollBehavior) {
   const container = stepListRef.value
-  if (!container || review.activeView !== 'step') return
+  if (!container || typeof container.querySelector !== 'function' || review.activeView !== 'step') return
 
   const idx = review.currentStepIndex
   const find = (i: number) => container.querySelector<HTMLElement>(`[data-step-index="${i}"]`)
@@ -283,6 +284,87 @@ const filteredSteps = computed<TourStep[]>(() => {
     return true
   })
 })
+
+const STEPPING_STONE_LIMIT = 12
+
+interface TrailLayerSegment {
+  key: string
+  layer: ArchitecturalLayer
+  label: string
+  steps: TourStep[]
+  reviewedCount: number
+  hasActive: boolean
+  fillColorClass: string
+  borderColorClass: string
+  textColorClass: string
+}
+
+const LAYER_TRAIL_STYLES: Record<
+  ArchitecturalLayer,
+  { fill: string; border: string; text: string }
+> = {
+  config: { fill: 'bg-ochre-text', border: 'border-ochre-border', text: 'text-ochre-text' },
+  types: { fill: 'bg-plum-text', border: 'border-plum-border', text: 'text-plum-text' },
+  core: { fill: 'bg-terra', border: 'border-terra-border', text: 'text-terra-text' },
+  ui: { fill: 'bg-pine', border: 'border-pine-border', text: 'text-pine-text' },
+  tests: { fill: 'bg-sage-text', border: 'border-sage-border', text: 'text-sage-text' },
+}
+
+const isSteppingStoneTrailMode = computed(
+  () => review.tourSteps.length > 0 && review.tourSteps.length <= STEPPING_STONE_LIMIT,
+)
+
+const trailLayerSegments = computed<TrailLayerSegment[]>(() => {
+  const segments: TrailLayerSegment[] = []
+  for (const step of review.tourSteps) {
+    const last = segments[segments.length - 1]
+    if (last && last.layer === step.layer) {
+      last.steps.push(step)
+      if (review.isStepReviewed(step.file.path)) last.reviewedCount += 1
+      if (review.activeView === 'step' && step.stepIndex === review.currentStepIndex) {
+        last.hasActive = true
+      }
+    } else {
+      const style = LAYER_TRAIL_STYLES[step.layer]
+      segments.push({
+        key: `${step.layer}-${step.stepIndex}`,
+        layer: step.layer,
+        label: LAYER_META[step.layer].label,
+        steps: [step],
+        reviewedCount: review.isStepReviewed(step.file.path) ? 1 : 0,
+        hasActive: review.activeView === 'step' && step.stepIndex === review.currentStepIndex,
+        fillColorClass: style.fill,
+        borderColorClass: style.border,
+        textColorClass: style.text,
+      })
+    }
+  }
+  return segments
+})
+
+function stepBaseName(path: string): string {
+  return path.split('/').pop() ?? path
+}
+
+function stoneClasses(step: TourStep): string {
+  const reviewed = review.isStepReviewed(step.file.path)
+  const active = review.activeView === 'step' && step.stepIndex === review.currentStepIndex
+  if (reviewed && active) {
+    return 'h-3 w-3 bg-pine border-terra ring-2 ring-terra-soft'
+  }
+  if (reviewed) {
+    return 'h-2.5 w-2.5 bg-pine border-pine'
+  }
+  if (active) {
+    return 'h-3 w-3 bg-terra border-terra ring-3 ring-terra-soft'
+  }
+  return `h-2.5 w-2.5 bg-canvas-subtle ${LAYER_TRAIL_STYLES[step.layer].border}`
+}
+
+function jumpToLayerSegment(segment: TrailLayerSegment) {
+  const target = segment.steps.find((s) => !review.isStepReviewed(s.file.path)) ?? segment.steps[0]
+  if (target) review.goToStep(target.stepIndex)
+}
 
 interface LayerGroup {
   layer: ArchitecturalLayer
@@ -405,8 +487,8 @@ function handleHideGenerated() {
           </div>
         </div>
 
-        <!-- Single-line Progress + Remaining Estimate -->
-        <div class="space-y-1.5">
+        <!-- Hybrid Stepping-Stone & Architectural Layer Trail Progress -->
+        <div class="space-y-1.5" data-testid="tour-progress-trail">
           <div class="flex items-center justify-between gap-2 text-[11px] text-ink-muted">
             <span
               class="shrink-0 whitespace-nowrap tabular-nums"
@@ -423,7 +505,7 @@ function handleHideGenerated() {
               class="animate-check-pop inline-flex shrink-0 items-center gap-1 rounded-full border border-pine-border bg-pine-soft px-1.5 py-0.2 text-[10px] font-semibold text-pine-text"
               title="All files in this tour have been reviewed!"
             >
-              <Sparkles class="h-2.5 w-2.5" />
+              <StrollSteppingTrail variant="footprint" class="h-2.5 w-2.5" />
               <span>All reviewed</span>
             </span>
             <span
@@ -437,15 +519,88 @@ function handleHideGenerated() {
               <span class="truncate">{{ remainingEstimate.timeLabel }}</span>
             </span>
           </div>
-          <div class="h-1 w-full overflow-hidden rounded-full bg-canvas-elevated">
+
+          <!-- Empty fallback -->
+          <div
+            v-if="review.tourSteps.length === 0"
+            class="h-1.5 w-full rounded-full bg-canvas-elevated"
+          />
+
+          <!-- Small/medium PRs (<= 12 steps): Continuous Stepping-Stone Trail -->
+          <div
+            v-else-if="isSteppingStoneTrailMode"
+            data-testid="tour-progress-stones"
+            class="relative flex items-center justify-between px-0.5 py-1"
+          >
             <div
-              class="h-full rounded-full bg-pine transition-all duration-300"
-              :style="{
-                width: review.tourSteps.length
-                  ? `${Math.round((review.reviewedCount / review.tourSteps.length) * 100)}%`
-                  : '0%',
-              }"
+              class="pointer-events-none absolute right-1.5 left-1.5 top-1/2 h-0.5 -translate-y-1/2 overflow-hidden rounded-full bg-border"
+            >
+              <div
+                class="h-full rounded-full transition-all duration-300"
+                :class="
+                  review.reviewedCount === review.tourSteps.length
+                    ? 'bg-pine/80'
+                    : 'bg-terra/65'
+                "
+                :style="{
+                  width: `${Math.round((review.reviewedCount / review.tourSteps.length) * 100)}%`,
+                }"
+              />
+            </div>
+            <button
+              v-for="step in review.tourSteps"
+              :key="step.file.path"
+              type="button"
+              data-testid="tour-progress-stone"
+              :aria-label="`Go to step ${step.stepIndex + 1}: ${stepBaseName(step.file.path)}`"
+              :title="`Step ${step.stepIndex + 1}: ${stepBaseName(step.file.path)} (${LAYER_META[step.layer].label})${review.isStepReviewed(step.file.path) ? ' · Reviewed' : ''}`"
+              class="relative z-10 shrink-0 rounded-full border transition-all duration-150 hover:scale-125 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-terra"
+              :class="stoneClasses(step)"
+              @click="review.goToStep(step.stepIndex)"
             />
+          </div>
+
+          <!-- Large PRs (> 12 steps): Proportional Architectural Layer Segments -->
+          <div
+            v-else
+            data-testid="tour-progress-layers"
+            class="flex items-center gap-1 py-0.5"
+          >
+            <button
+              v-for="seg in trailLayerSegments"
+              :key="seg.key"
+              type="button"
+              data-testid="tour-progress-layer-segment"
+              class="relative h-2 overflow-hidden rounded-full bg-canvas-elevated transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-terra"
+              :class="seg.hasActive ? 'ring-1.5 ring-terra ring-offset-1 ring-offset-canvas-subtle' : ''"
+              :style="{ width: `${(seg.steps.length / review.tourSteps.length) * 100}%` }"
+              :aria-label="`${seg.label}: ${seg.reviewedCount} of ${seg.steps.length} reviewed`"
+              :title="`${seg.label}: ${seg.reviewedCount}/${seg.steps.length} reviewed — click to jump`"
+              @click="jumpToLayerSegment(seg)"
+            >
+              <div
+                class="h-full rounded-full transition-all duration-300"
+                :class="seg.fillColorClass"
+                :style="{ width: `${Math.round((seg.reviewedCount / seg.steps.length) * 100)}%` }"
+              />
+            </button>
+          </div>
+
+          <!-- Subtle active layer caption when viewing a step -->
+          <div
+            v-if="review.activeView === 'step' && review.currentStep"
+            data-testid="tour-progress-active-layer"
+            class="flex items-center justify-between text-[10px] text-ink-faint"
+          >
+            <span>
+              Now in
+              <span class="font-medium" :class="LAYER_TRAIL_STYLES[review.currentStep.layer].text">
+                {{ LAYER_META[review.currentStep.layer].label }}
+              </span>
+            </span>
+            <span class="tabular-nums">
+              {{ review.tourSteps.length ? Math.round((review.reviewedCount / review.tourSteps.length) * 100) : 0 }}%
+            </span>
           </div>
         </div>
 
