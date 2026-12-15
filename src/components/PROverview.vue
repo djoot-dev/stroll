@@ -70,6 +70,7 @@ import LabelPicker from './LabelPicker.vue'
 import MarkdownContent from './MarkdownContent.vue'
 import MarkdownEditor from './MarkdownEditor.vue'
 import ReactionBar from './ReactionBar.vue'
+import StrollSteppingTrail from './StrollSteppingTrail.vue'
 
 function isOpeningStackNode(node: PRStackCandidate): boolean {
   return (
@@ -1110,12 +1111,16 @@ async function handleRerequestReviewer(reviewer: ReviewerSummary) {
         <!-- Primary CTA & Lifecycle Actions -->
         <div class="flex shrink-0 flex-col items-start gap-2 @[680px]:items-end">
           <button
-            class="inline-flex items-center gap-2 rounded-xl bg-terra px-4 py-2.5 text-xs font-semibold text-white shadow-xs transition-all hover:bg-terra-hover active:scale-[0.98] disabled:opacity-40"
+            class="group/cta inline-flex items-center gap-2 rounded-xl bg-terra px-4 py-2.5 text-xs font-semibold text-white shadow-xs transition-all hover:bg-terra-hover active:scale-[0.98] disabled:opacity-40"
             :disabled="review.tourSteps.length === 0"
             @click="review.startTour()"
           >
+            <StrollSteppingTrail
+              variant="footprint"
+              class="h-3.5 w-3.5 opacity-90 transition-transform duration-150 group-hover/cta:-rotate-6 group-hover/cta:scale-110"
+            />
             <span>{{ tourCtaLabel }}</span>
-            <ArrowRight class="h-4 w-4" />
+            <ArrowRight class="h-4 w-4 transition-transform duration-150 group-hover/cta:translate-x-0.5" />
           </button>
           <span class="text-[11px] text-ink-faint">
             {{ review.reviewedCount }} of {{ review.tourSteps.length }} steps reviewed

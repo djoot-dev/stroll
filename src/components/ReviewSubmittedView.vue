@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { AlertTriangle, ArrowLeft, CheckCircle2, ExternalLink, MessageSquare, Pause, Sparkles } from '@lucide/vue'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import StrollSteppingTrail from '@/components/StrollSteppingTrail.vue'
 import { openExternalUrl } from '@/services/native'
 import { useReviewStore } from '@/stores/review'
 
@@ -102,14 +103,14 @@ onBeforeUnmount(() => {
       @mouseleave="handleCardMouseLeave"
     >
       <div class="relative mx-auto flex h-14 w-14 items-center justify-center">
-        <Sparkles
+        <StrollSteppingTrail
           v-if="review.lastSubmitted?.event === 'APPROVE'"
-          class="animate-pop-in pointer-events-none absolute -top-2 -right-3 h-4 w-4 text-pine-text/80"
-          aria-hidden="true"
+          variant="footprint"
+          class="animate-pop-in pointer-events-none absolute -top-2.5 -right-3.5 h-4 w-4 rotate-12 text-terra-text/75"
         />
         <Sparkles
           v-if="review.lastSubmitted?.event === 'APPROVE'"
-          class="animate-pop-in pointer-events-none absolute -bottom-1 -left-3 h-3.5 w-3.5 text-terra-text/75"
+          class="animate-pop-in pointer-events-none absolute -bottom-1 -left-3 h-3.5 w-3.5 text-pine-text/80"
           style="animation-delay: 90ms"
           aria-hidden="true"
         />

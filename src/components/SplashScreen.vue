@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { AlertCircle, ArrowRight, RotateCw, Settings } from '@lucide/vue'
+import StrollSteppingTrail from '@/components/StrollSteppingTrail.vue'
 
 const props = withDefaults(
   defineProps<{
@@ -104,8 +105,9 @@ const displayStatus = computed(() =>
         v-else
         role="status"
         aria-live="polite"
-        class="mt-2 flex w-56 flex-col items-center space-y-2"
+        class="mt-1 flex w-56 flex-col items-center space-y-2.5"
       >
+        <StrollSteppingTrail variant="trail" size="sm" />
         <div class="h-1.5 w-48 overflow-hidden rounded-full bg-canvas-elevated">
           <div class="animate-shimmer h-full w-2/5 rounded-full bg-terra" />
         </div>

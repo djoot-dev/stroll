@@ -325,7 +325,12 @@ function handleThreadStepperSummaryClick() {
           </span>
           <div class="hidden h-1.5 w-24 overflow-hidden rounded-full bg-canvas-elevated lg:block">
             <div
-              class="h-full rounded-full bg-terra transition-all duration-200"
+              class="h-full rounded-full transition-all duration-200"
+              :class="
+                review.tourSteps.length > 0 && !review.hasUnreviewedSteps
+                  ? 'bg-pine'
+                  : 'bg-terra'
+              "
               :style="{ width: review.activeView === 'overview' ? '0%' : `${review.progressPercent}%` }"
             />
           </div>

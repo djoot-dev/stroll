@@ -58,7 +58,7 @@ function dirOnly(path: string): string {
     role="button"
     tabindex="0"
     :title="step.file.path"
-    class="group relative flex w-full cursor-pointer items-start gap-2 rounded-xl border px-2 py-2 text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-terra"
+    class="group relative flex w-full cursor-pointer items-start gap-2 rounded-xl border px-2 py-2 text-left transition-all active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-terra"
     :class="
       active
         ? 'stroll-card border-terra-border bg-terra-soft'
@@ -70,13 +70,13 @@ function dirOnly(path: string): string {
   >
     <!-- Stepping-Stone Trail Node -->
     <span
-      class="relative z-10 mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full font-mono text-[10px] font-semibold transition-all"
+      class="relative z-10 mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full font-mono text-[10px] font-semibold transition-all duration-150"
       :class="
         reviewed
-          ? 'animate-check-pop bg-pine text-white shadow-xs'
+          ? 'animate-check-pop bg-pine text-white shadow-xs group-hover:scale-105'
           : active
-            ? 'bg-terra text-white ring-3 ring-terra-soft shadow-xs'
-            : 'border border-border bg-canvas-subtle text-ink-muted group-hover:border-terra-border group-hover:text-ink'
+            ? 'stroll-active-node scale-105 bg-terra text-white ring-3 ring-terra-soft shadow-xs'
+            : 'border border-border bg-canvas-subtle text-ink-muted group-hover:scale-105 group-hover:border-terra-border group-hover:text-ink'
       "
       :title="reviewed ? 'Reviewed' : `Step ${step.stepIndex + 1}`"
     >
