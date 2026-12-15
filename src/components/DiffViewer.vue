@@ -33,6 +33,7 @@ import {
   type MarkdownDiffLineAnchor,
 } from '@/services/markdownDiff'
 import { formatMovedBadgeLabel, type MovedLineInfo } from '@/services/movedCode'
+import type { ScrollAxisTarget } from '@/services/smoothScroll'
 import { buildExternalEditorUrl, openInExternalEditor } from '@/services/native'
 import { formatShortcut } from '@/services/shortcuts'
 import { buildSplitDiffRows, type SplitDiffRow } from '@/services/splitDiff'
@@ -973,6 +974,72 @@ onBeforeUnmount(() => {
     headerScrollEl.removeEventListener('scroll', handleStepScroll)
   }
   compactHeaderResizeObserver?.disconnect()
+})
+
+function makeSplitHorizontalTarget(
+  side: 'left' | 'right',
+  trackRef: typeof splitLeftTrackRef,
+): ScrollAxisTarget {
+  return {
+    getScroll: () => trackRef.value?.scrollLeft ?? 0,
+    getMaxScroll: () => {
+      const track = trackRef.value
+      return track ? Math.max(0, track.scrollWidth - track.clientWidth) : 0
+    },
+    setScroll: (nextLeft: number) => {
+      const track = trackRef.value
+      if (!track) return
+      if (track.scrollLeft !== nextLeft) {
+        dismissPopoverOnScroll()
+        track.scrollLeft = nextLeft
+      }
+      syncSplitSideScroll(side, nextLeft)
+    },
+  }
+}
+
+const splitLeftHorizontalTarget = makeSplitHorizontalTarget('left', splitLeftTrackRef)
+const splitRightHorizontalTarget = makeSplitHorizontalTarget('right', splitRightTrackRef)
+
+const unifiedHorizontalTarget: ScrollAxisTarget = {
+  getScroll: () => unifiedScrollRef.value?.scrollLeft ?? 0,
+  getMaxScroll: () => {
+    const el = unifiedScrollRef.value
+    return el ? Math.max(0, el.scrollWidth - el.clientWidth) : 0
+  },
+  setScroll: (nextLeft: number) => {
+    const el = unifiedScrollRef.value
+    if (!el) return
+    if (el.scrollLeft !== nextLeft) {
+      dismissPopoverOnScroll()
+      el.scrollLeft = nextLeft
+    }
+  },
+}
+
+function getHorizontalScrollTargets(): ScrollAxisTarget[] {
+  if (
+    settings.wrapLines ||
+    isCollapsedGenerated.value ||
+    isPureRenameFile.value ||
+    showImagePreview.value ||
+    isNonImageBinary.value ||
+    (showMarkdownPreview.value && canPreviewMarkdown.value)
+  ) {
+    return []
+  }
+
+  if (useSplitView.value) {
+    return [splitLeftHorizontalTarget, splitRightHorizontalTarget].filter(
+      (target) => target.getMaxScroll() > 0,
+    )
+  }
+
+  return unifiedHorizontalTarget.getMaxScroll() > 0 ? [unifiedHorizontalTarget] : []
+}
+
+defineExpose({
+  getHorizontalScrollTargets,
 })
 </script>
 
