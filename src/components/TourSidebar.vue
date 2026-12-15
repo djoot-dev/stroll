@@ -853,10 +853,15 @@ function handleHideGenerated() {
           <!-- Subtle vertical trail rail connecting the stepping stones -->
           <div
             v-if="filteredSteps.length > 1"
-            class="pointer-events-none absolute top-5 bottom-5 left-[17px] w-px overflow-hidden bg-border"
+            class="pointer-events-none absolute top-5 bottom-5 left-[17px] w-px overflow-hidden rounded-full bg-border"
           >
             <div
-              class="w-full bg-terra/75 transition-all duration-300 ease-out"
+              class="w-full rounded-full transition-all duration-300 ease-out"
+              :class="
+                review.tourSteps.length > 0 && review.reviewedCount === review.tourSteps.length
+                  ? 'bg-pine/80'
+                  : 'bg-terra/75'
+              "
               :style="{ height: `${activeTrailPercent}%` }"
             />
           </div>
