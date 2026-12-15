@@ -76,6 +76,7 @@
   --stroll-diff-del-text: var(--stroll-crimson-text);
   --stroll-diff-move: rgba(88, 101, 178, 0.11);
   --stroll-diff-move-hover: rgba(88, 101, 178, 0.18);
+  --stroll-diff-move-active: rgba(88, 101, 178, 0.28);
   --stroll-diff-move-border: #6370b8;
   --stroll-diff-move-text: #465296;
   --stroll-diff-move-badge-bg: rgba(88, 101, 178, 0.13);
@@ -175,6 +176,7 @@ html.dark {
   --stroll-diff-del-text: var(--stroll-crimson-text);
   --stroll-diff-move: rgba(124, 140, 224, 0.14);
   --stroll-diff-move-hover: rgba(124, 140, 224, 0.22);
+  --stroll-diff-move-active: rgba(124, 140, 224, 0.34);
   --stroll-diff-move-border: #8b9cf0;
   --stroll-diff-move-text: #a5b4fc;
   --stroll-diff-move-badge-bg: rgba(124, 140, 224, 0.16);
@@ -220,6 +222,7 @@ html.diff-palette-blue-amber {
   /* Neutral slate for moved code so it doesn't collide with blue additions */
   --stroll-diff-move: rgba(100, 116, 139, 0.11);
   --stroll-diff-move-hover: rgba(100, 116, 139, 0.18);
+  --stroll-diff-move-active: rgba(100, 116, 139, 0.28);
   --stroll-diff-move-border: #64748b;
   --stroll-diff-move-text: #475569;
   --stroll-diff-move-badge-bg: rgba(100, 116, 139, 0.13);
@@ -239,6 +242,7 @@ html.dark.diff-palette-blue-amber {
   --stroll-diff-del-text: #fbbf24;
   --stroll-diff-move: rgba(148, 163, 184, 0.14);
   --stroll-diff-move-hover: rgba(148, 163, 184, 0.22);
+  --stroll-diff-move-active: rgba(148, 163, 184, 0.34);
   --stroll-diff-move-border: #94a3b8;
   --stroll-diff-move-text: #cbd5e1;
   --stroll-diff-move-badge-bg: rgba(148, 163, 184, 0.16);
@@ -332,6 +336,7 @@ html.dark.diff-palette-teal-magenta {
   --color-diff-del-text: var(--stroll-diff-del-text);
   --color-diff-move: var(--stroll-diff-move);
   --color-diff-move-hover: var(--stroll-diff-move-hover);
+  --color-diff-move-active: var(--stroll-diff-move-active);
   --color-diff-move-border: var(--stroll-diff-move-border);
   --color-diff-move-text: var(--stroll-diff-move-text);
   --color-diff-move-badge-bg: var(--stroll-diff-move-badge-bg);

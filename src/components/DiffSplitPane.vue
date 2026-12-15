@@ -90,7 +90,7 @@ function handleCellMouseLeave(cellLine: DiffLine | null) {
         v-for="(cellLine, sideIdx) in [row.left, row.right]"
         :key="sideIdx"
         :data-diff-line-key="cellLine?.key"
-        class="group flex min-w-0 items-stretch transition-colors duration-200"
+        class="group flex min-w-0 items-stretch"
         :class="[
           !isGap ? 'border-l-2' : '',
           cellLine
