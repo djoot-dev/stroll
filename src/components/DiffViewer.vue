@@ -489,11 +489,19 @@ function lineTokenParts(line: DiffLine): readonly (DiffTokenPart | SearchTokenPa
 }
 
 const hoveredMoveId = ref<string | null>(null)
+let hoverMoveClearTimer: ReturnType<typeof setTimeout> | null = null
+
+function clearHoverMoveTimer(): void {
+  if (hoverMoveClearTimer !== null) {
+    clearTimeout(hoverMoveClearTimer)
+    hoverMoveClearTimer = null
+  }
+}
 
 function diffLineSurfaceClass(line: DiffLine): string {
   if (line.moved) {
     if (hoveredMoveId.value === line.moved.moveId) {
-      return 'border-l-diff-move-border bg-diff-move-hover shadow-[inset_0_0_0_9999px_var(--color-diff-move-hover)]'
+      return 'border-l-diff-move-border bg-diff-move-active'
     }
     return 'border-l-diff-move-border bg-diff-move hover:bg-diff-move-hover'
   }
@@ -521,12 +529,21 @@ function movedBadgeTitle(line: DiffLine): string {
 }
 
 function jumpToMovedPeer(moved: MovedLineInfo): void {
+  clearHoverMoveTimer()
   hoveredMoveId.value = null
   review.goToFileLine(moved.peerPath, moved.peerStartLine, moved.peerSide)
 }
 
 function handleHoverMovedRegion(moveId: string | null): void {
-  hoveredMoveId.value = moveId
+  clearHoverMoveTimer()
+  if (moveId !== null) {
+    hoveredMoveId.value = moveId
+  } else {
+    hoverMoveClearTimer = setTimeout(() => {
+      hoverMoveClearTimer = null
+      hoveredMoveId.value = null
+    }, 40)
+  }
 }
 
 // ── Image diff loading ───────────────────────────────────────────────────────
@@ -841,6 +858,7 @@ watch(
     activeScopes.value = []
     activeReplacedCount.value = 0
     activeLineNumber.value = null
+    clearHoverMoveTimer()
     hoveredMoveId.value = null
     closePopoverImmediately()
     void loadImageDiffAssets()
@@ -944,6 +962,7 @@ onBeforeUnmount(() => {
   pulloutHostExists.value = false
   if (flashPreviewTimer) clearTimeout(flashPreviewTimer)
   if (flashLineTimer) clearTimeout(flashLineTimer)
+  clearHoverMoveTimer()
   splitResizeObserver?.disconnect()
   splitResizeObserver = null
   window.removeEventListener('resize', updatePulloutLayout)
