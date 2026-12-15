@@ -15,6 +15,8 @@ import TourStepItem from '../TourStepItem.vue'
 import tourStepItemSource from '../TourStepItem.vue?raw'
 import SelectDropdown from '../SelectDropdown.vue'
 import selectDropdownSource from '../SelectDropdown.vue?raw'
+import StrollSteppingTrail from '../StrollSteppingTrail.vue'
+import strollSteppingTrailSource from '../StrollSteppingTrail.vue?raw'
 
 const openExternalUrlMock = vi.fn<(url: string) => Promise<void>>(async () => undefined)
 const fetchPullRequestMock = vi.fn<
@@ -105,12 +107,22 @@ const ClientTourStepItem = compileClientSFC(
   'TourStepItem.vue',
 )
 
+const ClientStrollSteppingTrail = compileClientSFC(
+  StrollSteppingTrail as Vue.ComponentOptions,
+  strollSteppingTrailSource,
+  'StrollSteppingTrail.vue',
+)
+
 function buildClientTourSidebar() {
   return compileClientSFC(
     TourSidebar as Vue.ComponentOptions,
     tourSidebarSource,
     'TourSidebar.vue',
-    { SelectDropdown: ClientSelectDropdown, TourStepItem: ClientTourStepItem },
+    {
+      SelectDropdown: ClientSelectDropdown,
+      StrollSteppingTrail: ClientStrollSteppingTrail,
+      TourStepItem: ClientTourStepItem,
+    },
   )
 }
 
@@ -643,6 +655,94 @@ describe('TourSidebar stack navigation', () => {
     expect(hideGenBtn).toBeDefined()
     ;(hideGenBtn.props.onClick as () => void)()
     expect(hideGenSpy).toHaveBeenCalledTimes(1)
+
+    app.unmount()
+  })
+
+  it('renders clickable stepping stones for <= 12 steps and jumps to clicked step', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+
+    const review = useReviewStore()
+    review.pr = makePR()
+    const goToStepSpy = vi.spyOn(review, 'goToStep')
+
+    const root: MockNode = { type: 'root', props: {}, children: [] }
+    const app = createApp(ClientTourSidebar)
+    app.provide(ssrContextKey, { modules: new Set() })
+    app.use(pinia)
+    app.mount(root)
+    await nextTick()
+
+    const stonesContainer = findNodes(
+      root,
+      (n) => n.props['data-testid'] === 'tour-progress-stones',
+    )[0]
+    expect(stonesContainer).toBeDefined()
+
+    const stones = findNodes(root, (n) => n.props['data-testid'] === 'tour-progress-stone')
+    expect(stones.length).toBe(review.tourSteps.length)
+
+    ;(stones[2].props.onClick as () => void)()
+    await nextTick()
+
+    expect(goToStepSpy).toHaveBeenCalledWith(2)
+    const activeLayerCaption = findNodes(
+      root,
+      (n) => n.props['data-testid'] === 'tour-progress-active-layer',
+    )[0]
+    expect(activeLayerCaption).toBeDefined()
+    expect(collectText(activeLayerCaption)).toContain('Now in')
+
+    app.unmount()
+  })
+
+  it('switches to proportional architectural layer segments for > 12 steps', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+
+    const review = useReviewStore()
+    const pr = makePR()
+    pr.files = Array.from({ length: 15 }, (_, idx) => ({
+      path:
+        idx < 3
+          ? `src/types/model_${idx}.ts`
+          : idx < 9
+            ? `src/services/core_${idx}.ts`
+            : `src/components/View_${idx}.vue`,
+      status: 'modified' as const,
+      language: idx < 9 ? 'typescript' : 'vue',
+      additions: 5,
+      deletions: 1,
+      patch: '@@ -1 +1 @@\n-a\n+b',
+      baseContent: null,
+      headContent: null,
+    }))
+    review.pr = pr
+    const goToStepSpy = vi.spyOn(review, 'goToStep')
+
+    const root: MockNode = { type: 'root', props: {}, children: [] }
+    const app = createApp(ClientTourSidebar)
+    app.provide(ssrContextKey, { modules: new Set() })
+    app.use(pinia)
+    app.mount(root)
+    await nextTick()
+
+    const stonesContainer = findNodes(
+      root,
+      (n) => n.props['data-testid'] === 'tour-progress-stones',
+    )[0]
+    expect(stonesContainer).toBeUndefined()
+
+    const segments = findNodes(
+      root,
+      (n) => n.props['data-testid'] === 'tour-progress-layer-segment',
+    )
+    expect(segments.length).toBeGreaterThanOrEqual(3)
+
+    ;(segments[1].props.onClick as () => void)()
+    await nextTick()
+    expect(goToStepSpy).toHaveBeenCalled()
 
     app.unmount()
   })
