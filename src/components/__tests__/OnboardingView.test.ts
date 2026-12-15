@@ -83,6 +83,7 @@ function createHostRenderer() {
         classList: { add: () => {}, remove: () => {} },
         addEventListener: () => {},
         removeEventListener: () => {},
+        getRootNode: () => root,
       }
     },
     createText(text) {
@@ -213,6 +214,8 @@ describe('OnboardingView', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     vi.stubGlobal('localStorage', createMemoryStorage())
+    vi.stubGlobal('Document', class {})
+    vi.stubGlobal('ShadowRoot', class {})
   })
 
   afterEach(() => {
@@ -332,6 +335,41 @@ describe('OnboardingView', () => {
 
     expect(settings.onboardingCompleted).toBe(true)
     expect(review.screen).toBe('inbox')
+
+    app.unmount()
+  })
+
+  it('reveals and saves custom editor URI template when Custom is selected on Step 4', async () => {
+    const settings = useSettingsStore()
+    const review = useReviewStore()
+    review.screen = 'onboarding'
+
+    const { root, renderer } = createHostRenderer()
+    const app = renderer.createApp(ClientOnboardingView)
+    app.provide(ssrContextKey, { modules: new Set() })
+    app.mount(root)
+    await flushUi()
+
+    await (findButton(root, 'Checkouts')!.props.onClick as () => void)()
+    await flushUi()
+
+    expect(findNodes(root, (n) => n.tag === 'input' && n.props.id === 'onboarding-custom-editor')).toHaveLength(0)
+
+    await (findButton(root, 'Custom')!.props.onClick as () => Promise<void>)()
+    await flushUi()
+
+    expect(settings.externalEditor).toBe('custom')
+    const customInput = findNodes(root, (n) => n.tag === 'input' && n.props.id === 'onboarding-custom-editor')[0]
+    expect(customInput).toBeDefined()
+
+    const onInput = customInput!.props['onUpdate:modelValue'] as ((v: string) => void) | undefined
+    if (onInput) {
+      onInput('nvim://open?file={file}&line={line}')
+    }
+    await (findButton(root, 'Save')!.props.onClick as () => Promise<void>)()
+    await flushUi()
+
+    expect(settings.externalEditorCustomCommand).toBe('nvim://open?file={file}&line={line}')
 
     app.unmount()
   })
