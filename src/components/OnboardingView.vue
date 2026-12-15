@@ -203,12 +203,27 @@ const suggestedRepos = computed(() => {
   return suggestions.slice(0, 5)
 })
 
+const customEditorInput = ref(settings.externalEditorCustomCommand)
+
 const editorOptions: Array<{ value: ExternalEditorPreset; label: string }> = [
   { value: 'vscode', label: 'VS Code' },
   { value: 'cursor', label: 'Cursor' },
   { value: 'zed', label: 'Zed' },
   { value: 'custom', label: 'Custom' },
 ]
+
+async function selectEditor(preset: ExternalEditorPreset): Promise<void> {
+  await settings.setExternalEditor(preset)
+  if (preset !== 'custom') {
+    await settings.setLocalEditor(preset)
+  }
+}
+
+async function saveCustomEditor(): Promise<void> {
+  if (settings.externalEditor === 'custom') {
+    await settings.setExternalEditorCustomCommand(customEditorInput.value)
+  }
+}
 
 async function handleBrowseForSuggestion(ownerRepo: string): Promise<void> {
   pathError.value = null
@@ -283,11 +298,13 @@ function goBack(): void {
 }
 
 async function finishToInbox(): Promise<void> {
+  await saveCustomEditor()
   await settings.completeOnboarding()
   review.screen = 'inbox'
 }
 
 async function finishToDemo(): Promise<void> {
+  await saveCustomEditor()
   await settings.completeOnboarding()
   await review.loadMockPR()
 }
@@ -723,22 +740,52 @@ async function finishToDemo(): Promise<void> {
           </div>
 
           <!-- Preferred External Editor -->
-          <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
-            <span class="text-xs font-medium text-ink-secondary">Preferred Editor</span>
-            <div class="inline-flex rounded-xl border border-border bg-canvas p-0.5">
-              <button
-                v-for="ed in editorOptions"
-                :key="ed.value"
-                type="button"
-                class="rounded-lg px-2.5 py-1 text-[11px] font-medium transition-colors"
-                :class="
-                  settings.externalEditor === ed.value
-                    ? 'bg-canvas-subtle text-ink shadow-xs'
-                    : 'text-ink-muted hover:text-ink'
-                "
-                @click="settings.setExternalEditor(ed.value)"
+          <div class="space-y-2 pt-1">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <span class="text-xs font-medium text-ink-secondary">Preferred Editor</span>
+              <div class="inline-flex rounded-xl border border-border bg-canvas p-0.5">
+                <button
+                  v-for="ed in editorOptions"
+                  :key="ed.value"
+                  type="button"
+                  class="rounded-lg px-2.5 py-1 text-[11px] font-medium transition-colors"
+                  :class="
+                    settings.externalEditor === ed.value
+                      ? 'bg-canvas-subtle text-ink shadow-xs'
+                      : 'text-ink-muted hover:text-ink'
+                  "
+                  @click="selectEditor(ed.value)"
+                >
+                  {{ ed.label }}
+                </button>
+              </div>
+            </div>
+
+            <div
+              v-if="settings.externalEditor === 'custom'"
+              class="flex flex-wrap items-center gap-2 rounded-xl border border-border bg-canvas px-3 py-2"
+            >
+              <label
+                for="onboarding-custom-editor"
+                class="text-[11px] font-medium text-ink-secondary"
               >
-                {{ ed.label }}
+                URI Template
+              </label>
+              <input
+                id="onboarding-custom-editor"
+                v-model="customEditorInput"
+                type="text"
+                placeholder="vscode://file/{file}:{line}"
+                class="min-w-[200px] flex-1 rounded-lg border border-border bg-canvas-inset px-2.5 py-1 font-mono text-xs text-ink placeholder-ink-faint focus:border-terra focus:outline-none"
+                @blur="saveCustomEditor"
+                @keydown.enter.prevent="saveCustomEditor"
+              />
+              <button
+                type="button"
+                class="rounded-lg border border-border bg-canvas-subtle px-2.5 py-1 text-[11px] font-medium text-ink-secondary transition-colors hover:bg-canvas-elevated hover:text-ink"
+                @click="saveCustomEditor"
+              >
+                Save
               </button>
             </div>
           </div>
