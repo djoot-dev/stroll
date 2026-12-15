@@ -19,6 +19,7 @@ import {
 } from '@lucide/vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useCodeHover } from '@/composables/useCodeHover'
+import { useDiffCursor } from '@/composables/useDiffCursor'
 import { useDiffKeyboard } from '@/composables/useDiffKeyboard'
 import { getScrollParent, useDiffSearch } from '@/composables/useDiffSearch'
 import { useInlineComments } from '@/composables/useInlineComments'
@@ -420,6 +421,7 @@ const {
   getOriginalLinesForRange,
   getOriginalCodeForRange,
   handleCreateDraft,
+  openComposerForRange,
   openFileComposer,
   handleCreateFileDraft,
   startEditingDraft,
@@ -433,10 +435,91 @@ const {
   allDiffLines,
   ensureLineRendered,
   onCloseHover: closePopoverImmediately,
+  keyboardAnchorKey: computed(() => diffCursor.selectionAnchorKey.value),
+  keyboardFocusKey: computed(() => diffCursor.cursorKey.value),
 })
 
 isDraggingRef = isDraggingSelection
 dragFocusRef = dragFocusKey
+
+function restoreDiffFocus() {
+  if (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement) {
+    const tag = document.activeElement.tagName.toLowerCase()
+    if (tag === 'textarea' || tag === 'input' || document.activeElement.isContentEditable) {
+      document.activeElement.blur()
+    }
+  }
+  diffSurfaceRef.value?.focus({ preventScroll: true })
+}
+
+const diffCursor = useDiffCursor({
+  visibleLines,
+  segments,
+  expandedGaps,
+  useSplitView,
+  toggleGap,
+  getScrollContainer: () => headerScrollEl ?? (viewerRootRef.value ? getScrollParent(viewerRootRef.value) : null),
+  getDiffSurface: () => diffSurfaceRef.value,
+  getHeaderOffset: () => compactHeaderHeight.value + 44,
+  onOpenComposer: (range) => {
+    requestAnimationFrame(() => {
+      openComposerForRange(range.startLine, range.endLine, range.selectedKeys)
+      void nextTick(() => {
+        const targetEl = diffSurfaceRef.value?.querySelector<HTMLElement>(
+          `[data-diff-line-key="${CSS.escape(range.endLine.key)}"]`,
+        )
+        targetEl?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' })
+      })
+    })
+  },
+  onOpenFileComposer: () => {
+    requestAnimationFrame(() => {
+      openFileComposer()
+      void nextTick(() => {
+        const el = viewerRootRef.value?.querySelector<HTMLElement>('[data-file-composer]')
+        el?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' })
+      })
+    })
+  },
+})
+
+async function handleCreateDraftAndRestore(body: string) {
+  await handleCreateDraft(body)
+  await nextTick()
+  restoreDiffFocus()
+}
+
+function handleCancelComposerAndRestore() {
+  activeComposer.value = null
+  void nextTick(restoreDiffFocus)
+}
+
+async function handleCreateFileDraftAndRestore(body: string) {
+  await handleCreateFileDraft(body)
+  await nextTick()
+  restoreDiffFocus()
+}
+
+function handleCancelFileComposerAndRestore() {
+  fileComposerOpen.value = false
+  void nextTick(restoreDiffFocus)
+}
+
+function handleViewerEscape(): boolean {
+  if (hoverState.value) {
+    closePopoverImmediately()
+    return true
+  }
+  if (activeComposer.value) {
+    handleCancelComposerAndRestore()
+    return true
+  }
+  if (fileComposerOpen.value) {
+    handleCancelFileComposerAndRestore()
+    return true
+  }
+  return diffCursor.handleEscape()
+}
 
 useDiffKeyboard({
   onOpenSearch: openDiffSearch,
@@ -849,6 +932,7 @@ watch(
   () => props.step.file.path,
   () => {
     expandedGaps.value = new Set()
+    diffCursor.clearCursor()
     isGeneratedExpanded.value = false
     showSvgSource.value = false
     showMarkdownPreview.value = false
@@ -959,7 +1043,7 @@ onMounted(() => {
   void revealFocusedLine(true)
 })
 
-onBeforeUnmount(() => {
+  onBeforeUnmount(() => {
   pulloutHostExists.value = false
   if (flashPreviewTimer) clearTimeout(flashPreviewTimer)
   if (flashLineTimer) clearTimeout(flashLineTimer)
@@ -1040,6 +1124,9 @@ function getHorizontalScrollTargets(): ScrollAxisTarget[] {
 
 defineExpose({
   getHorizontalScrollTargets,
+  handleKeydown: diffCursor.handleKeydown,
+  handleEscape: handleViewerEscape,
+  isCursorActive: diffCursor.isCursorActive,
 })
 </script>
 
@@ -1178,14 +1265,15 @@ defineExpose({
         </div>
       </div>
 
-      <CommentComposer
-        v-if="fileComposerOpen"
-        :line="0"
-        side="RIGHT"
-        file-level
-        @submit="handleCreateFileDraft"
-        @cancel="fileComposerOpen = false"
-      />
+      <div v-if="fileComposerOpen" data-file-composer>
+        <CommentComposer
+          :line="0"
+          side="RIGHT"
+          file-level
+          @submit="handleCreateFileDraftAndRestore"
+          @cancel="handleCancelFileComposerAndRestore"
+        />
+      </div>
 
       <button
         v-else
@@ -1201,7 +1289,8 @@ defineExpose({
     <!-- Isolated Diff Surface -->
     <div
       ref="diffSurfaceRef"
-      class="relative"
+      tabindex="-1"
+      class="relative outline-none"
       :class="
         isCollapsedGenerated ||
         isPureRenameFile ||
@@ -1442,6 +1531,8 @@ defineExpose({
                 :split-rows="splitRowsBySegmentId.get(seg.id) ?? []"
                 :selected-keys="selectedRange.keys"
                 :selection-row-class="selectionRowClass"
+                :is-unified-line-focused="diffCursor.isUnifiedLineFocused"
+                :is-split-cell-focused="diffCursor.isSplitCellFocused"
                 :flash-line-key="flashLineKey"
                 :active-match-key="activeMatchKey"
                 :search-match-set="searchMatchSet"
@@ -1479,8 +1570,8 @@ defineExpose({
                 @cancel-edit="cancelEditingDraft"
                 @update-draft="handleUpdateDraft"
                 @delete-draft="review.deleteDraftComment"
-                @create-draft="handleCreateDraft"
-                @cancel-composer="activeComposer = null"
+                @create-draft="handleCreateDraftAndRestore"
+                @cancel-composer="handleCancelComposerAndRestore"
               />
             </div>
 

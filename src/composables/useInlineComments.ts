@@ -26,6 +26,8 @@ export interface UseInlineCommentsOptions {
   allDiffLines: Ref<readonly DiffLine[]>
   ensureLineRendered: (key: string) => void
   onCloseHover: () => void
+  keyboardAnchorKey?: Ref<string | null>
+  keyboardFocusKey?: Ref<string | null>
 }
 
 /**
@@ -59,6 +61,20 @@ export function useInlineComments(options: UseInlineCommentsOptions) {
         const lines = options.visibleLines.value
         const idxA = lines.findIndex((l) => l.key === dragAnchorKey.value)
         const idxB = lines.findIndex((l) => l.key === dragFocusKey.value)
+        if (idxA !== -1 && idxB !== -1) {
+          const lo = Math.min(idxA, idxB)
+          const hi = Math.max(idxA, idxB)
+          return lines.slice(lo, hi + 1).map((l) => l.key)
+        }
+      }
+      if (
+        !activeComposer.value &&
+        options.keyboardAnchorKey?.value &&
+        options.keyboardFocusKey?.value
+      ) {
+        const lines = options.visibleLines.value
+        const idxA = lines.findIndex((l) => l.key === options.keyboardAnchorKey!.value)
+        const idxB = lines.findIndex((l) => l.key === options.keyboardFocusKey!.value)
         if (idxA !== -1 && idxB !== -1) {
           const lo = Math.min(idxA, idxB)
           const hi = Math.max(idxA, idxB)
@@ -280,6 +296,24 @@ export function useInlineComments(options: UseInlineCommentsOptions) {
     activeComposer.value = null
   }
 
+  function openComposerForRange(
+    startLineObj: DiffLine,
+    endLineObj: DiffLine,
+    selectedKeys: Set<string>,
+  ) {
+    options.onCloseHover()
+    fileComposerOpen.value = false
+    editingDraftId.value = null
+    activeComposer.value = {
+      key: endLineObj.key,
+      line: endLineObj.commentLine,
+      side: endLineObj.commentSide,
+      startLine: startLineObj.commentLine,
+      startSide: startLineObj.commentSide,
+      selectedKeys,
+    }
+  }
+
   function openFileComposer() {
     activeComposer.value = null
     fileComposerOpen.value = true
@@ -417,6 +451,7 @@ export function useInlineComments(options: UseInlineCommentsOptions) {
     getOriginalLinesForRange,
     getOriginalCodeForRange,
     handleCreateDraft,
+    openComposerForRange,
     openFileComposer,
     handleCreateFileDraft,
     startEditingDraft,

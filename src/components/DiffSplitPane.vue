@@ -16,6 +16,7 @@ const props = defineProps<{
   isGap?: boolean
   selectedKeys: Set<string>
   selectionRowClass: (key: string) => string
+  isSplitCellFocused: (line: DiffLine, side: 'left' | 'right') => boolean
   flashLineKey: string | null
   activeMatchKey: string | null
   searchMatchSet: Set<string>
@@ -90,6 +91,8 @@ function handleCellMouseLeave(cellLine: DiffLine | null) {
         v-for="(cellLine, sideIdx) in [row.left, row.right]"
         :key="sideIdx"
         :data-diff-line-key="cellLine?.key"
+        :data-diff-cursor-key="cellLine && isSplitCellFocused(cellLine, sideIdx === 0 ? 'left' : 'right') ? cellLine.key : undefined"
+        :aria-current="cellLine && isSplitCellFocused(cellLine, sideIdx === 0 ? 'left' : 'right') ? 'true' : undefined"
         class="group flex min-w-0 items-stretch"
         :class="[
           !isGap ? 'border-l-2' : '',
@@ -114,6 +117,11 @@ function handleCellMouseLeave(cellLine: DiffLine | null) {
                       : '',
                 isHoveredUsageLine(cellLine)
                   ? 'inset-ring-1 inset-ring-plum-border shadow-[inset_0_0_0_9999px_var(--color-plum-soft)]'
+                  : '',
+                isSplitCellFocused(cellLine, sideIdx === 0 ? 'left' : 'right')
+                  ? selectedKeys.has(cellLine.key)
+                    ? 'stroll-diff-cursor-selected'
+                    : 'stroll-diff-cursor'
                   : '',
               ]
             : [!isGap ? 'border-l-transparent' : '', 'bg-canvas-subtle/40'],

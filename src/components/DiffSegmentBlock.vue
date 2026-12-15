@@ -19,6 +19,8 @@ defineProps<{
   splitRows: SplitDiffRow[]
   selectedKeys: Set<string>
   selectionRowClass: (key: string) => string
+  isUnifiedLineFocused: (line: DiffLine) => boolean
+  isSplitCellFocused: (line: DiffLine, side: 'left' | 'right') => boolean
   flashLineKey: string | null
   activeMatchKey: string | null
   searchMatchSet: Set<string>
@@ -77,6 +79,7 @@ const settings = useSettingsStore()
   <template v-if="segment.kind === 'gap'">
     <button
       v-if="!expanded"
+      :data-diff-gap-id="segment.id"
       class="sticky left-0 flex w-[100cqw] items-center gap-2 border-y border-border-muted bg-canvas-subtle px-4 py-1 text-left font-sans text-[11px] text-ink-secondary transition-colors hover:bg-terra-soft hover:text-terra-text"
       @click="emit('toggle-gap', segment.id)"
     >
@@ -102,6 +105,7 @@ const settings = useSettingsStore()
         :is-gap="true"
         :selected-keys="selectedKeys"
         :selection-row-class="selectionRowClass"
+        :is-split-cell-focused="isSplitCellFocused"
         :flash-line-key="flashLineKey"
         :active-match-key="activeMatchKey"
         :search-match-set="searchMatchSet"
@@ -141,6 +145,8 @@ const settings = useSettingsStore()
       <template v-else v-for="line in segment.lines" :key="line.key">
         <div
           :data-diff-line-key="line.key"
+          :data-diff-cursor-key="isUnifiedLineFocused(line) ? line.key : undefined"
+          :aria-current="isUnifiedLineFocused(line) ? 'true' : undefined"
           class="group flex items-stretch border-l-2 border-l-transparent transition-colors duration-200"
           :class="[
             selectedKeys.has(line.key) ? selectionRowClass(line.key) : 'hover:bg-diff-hover',
@@ -153,6 +159,11 @@ const settings = useSettingsStore()
                   : '',
             isHoveredUsageLine(line)
               ? 'inset-ring-1 inset-ring-plum-border shadow-[inset_0_0_0_9999px_var(--color-plum-soft)]'
+              : '',
+            isUnifiedLineFocused(line)
+              ? selectedKeys.has(line.key)
+                ? 'stroll-diff-cursor-selected'
+                : 'stroll-diff-cursor'
               : '',
           ]"
           @mouseenter="emit('line-mouse-enter', line, segment.lines, 0)"
@@ -239,6 +250,7 @@ const settings = useSettingsStore()
       :is-gap="false"
       :selected-keys="selectedKeys"
       :selection-row-class="selectionRowClass"
+      :is-split-cell-focused="isSplitCellFocused"
       :flash-line-key="flashLineKey"
       :active-match-key="activeMatchKey"
       :search-match-set="searchMatchSet"
@@ -278,6 +290,8 @@ const settings = useSettingsStore()
     <template v-else v-for="(line, lIdx) in segment.lines" :key="line.key">
       <div
         :data-diff-line-key="line.key"
+        :data-diff-cursor-key="isUnifiedLineFocused(line) ? line.key : undefined"
+        :aria-current="isUnifiedLineFocused(line) ? 'true' : undefined"
         class="group flex items-stretch border-l-2"
         :class="[
           selectedKeys.has(line.key)
@@ -292,6 +306,11 @@ const settings = useSettingsStore()
                 : '',
           isHoveredUsageLine(line)
             ? 'inset-ring-1 inset-ring-plum-border shadow-[inset_0_0_0_9999px_var(--color-plum-soft)]'
+            : '',
+          isUnifiedLineFocused(line)
+            ? selectedKeys.has(line.key)
+              ? 'stroll-diff-cursor-selected'
+              : 'stroll-diff-cursor'
             : '',
         ]"
         @mouseenter="emit('line-mouse-enter', line, segment.lines, lIdx)"

@@ -24,9 +24,9 @@ const groups = getShortcutGroups()
         role="dialog"
         aria-modal="true"
         aria-label="Keyboard shortcuts"
-        class="animate-pop-in w-full max-w-2xl overflow-hidden rounded-2xl border border-border bg-canvas-subtle shadow-2xl"
+        class="animate-pop-in flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-border bg-canvas-subtle shadow-2xl"
       >
-        <div class="flex items-center justify-between border-b border-border-muted px-5 py-3.5">
+        <div class="flex shrink-0 items-center justify-between border-b border-border-muted px-5 py-3.5">
           <div class="flex items-center gap-2">
             <Keyboard class="h-4 w-4 text-terra" />
             <h2 class="text-sm font-semibold text-ink">Keyboard Shortcuts</h2>
@@ -41,7 +41,7 @@ const groups = getShortcutGroups()
           </button>
         </div>
 
-        <div class="grid gap-5 p-5 sm:grid-cols-2">
+        <div class="grid gap-5 overflow-y-auto p-5 sm:grid-cols-2">
           <section
             v-for="group in groups"
             :key="group.title"
