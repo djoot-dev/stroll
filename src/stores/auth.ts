@@ -119,7 +119,6 @@ export const useAuthStore = defineStore('auth', () => {
       prEndCursor.value = endCursor
       isOffline.value = false
       const settings = useSettingsStore()
-      void settings.completeOnboarding()
       const trimmedToken = token.trim()
       if (options?.persist !== false && trimmedToken !== persistedPat) {
         await saveGitHubPat(trimmedToken)

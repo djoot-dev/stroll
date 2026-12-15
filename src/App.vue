@@ -7,6 +7,7 @@ import FinishReviewModal from '@/components/FinishReviewModal.vue'
 import InboxPeekDrawer from '@/components/InboxPeekDrawer.vue'
 import KeyboardShortcutsBar from '@/components/KeyboardShortcutsBar.vue'
 import MarkdownImageLightbox from '@/components/MarkdownImageLightbox.vue'
+import OnboardingView from '@/components/OnboardingView.vue'
 import PRInboxView from '@/components/PRInboxView.vue'
 import PRLoaderModal from '@/components/PRLoaderModal.vue'
 import PRLoadingOverlay from '@/components/PRLoadingOverlay.vue'
@@ -449,7 +450,7 @@ const isRetryingStartup = ref(false)
 function continueToInbox(): void {
   startupError.value = null
   if (review.screen === 'splash') {
-    review.screen = 'inbox'
+    review.screen = settings.onboardingCompleted ? 'inbox' : 'onboarding'
   }
 }
 
@@ -470,7 +471,7 @@ async function executeStartup(): Promise<void> {
 
   if (result.ok) {
     if (review.screen === 'splash') {
-      review.screen = 'inbox'
+      review.screen = settings.onboardingCompleted ? 'inbox' : 'onboarding'
     }
   } else {
     startupError.value = result.error
@@ -542,7 +543,10 @@ onBeforeUnmount(() => {
     @continue="continueToInbox"
   />
 
-  <!-- 2. Centralized PRs Pending Your Review -->
+  <!-- 2. First-Time Onboarding Wizard -->
+  <OnboardingView v-else-if="review.screen === 'onboarding'" key="onboarding" />
+
+  <!-- 3. Centralized PRs Pending Your Review -->
   <PRInboxView v-else-if="review.screen === 'inbox'" key="inbox" />
 
   <!-- 4. Short Non-Interactive Success Screen -->

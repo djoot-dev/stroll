@@ -112,7 +112,7 @@ import { useAuthStore } from './auth'
 import { useSettingsStore } from './settings'
 import { useToastStore } from './toast'
 
-export type AppScreen = 'splash' | 'inbox' | 'review' | 'submitted'
+export type AppScreen = 'splash' | 'onboarding' | 'inbox' | 'review' | 'submitted'
 
 export type ReviewViewMode = 'overview' | 'step'
 
