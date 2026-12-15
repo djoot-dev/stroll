@@ -396,9 +396,15 @@ function extractDeclarationsFromContent(
         ? toPascalCase(path.split('/').slice(-2, -1)[0] ?? '')
         : toPascalCase(stem)
     if (componentName && !map.has(componentName)) {
-      const scriptIdx = lines.findIndex((l) => /^\s*<script\b/i.test(l))
-      const startIdx = scriptIdx >= 0 ? scriptIdx : 0
-      const closeIdx = lines.findIndex((l, i) => i > startIdx && /^\s*<\/script>/i.test(l))
+      const firstBlockIdx = lines.findIndex((l) => /^\s*<(?:script|template)\b/i.test(l))
+      const startIdx = firstBlockIdx >= 0 ? firstBlockIdx : 0
+      let closeIdx = -1
+      for (let i = lines.length - 1; i > startIdx; i--) {
+        if (/^\s*<\/(?:script|template)>/i.test(lines[i])) {
+          closeIdx = i
+          break
+        }
+      }
       const { snippet, fullText, totalLines } = sliceDeclaration(
         lines,
         startIdx,
