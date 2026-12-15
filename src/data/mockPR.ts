@@ -368,12 +368,19 @@ function saveLimit() {
         v-model.number="rateLimit"
         type="number"
         min="1"
-        class="w-20 rounded bg-slate-900 px-2 py-1 text-xs"
+        class="rate-limit-input w-20 rounded bg-slate-900 px-2 py-1 text-xs"
         @change="saveLimit"
       />
     </label>
   </div>
-</template>`
+</template>
+
+<style scoped>
+.rate-limit-input {
+  --rate-input-border: #334155;
+  border: 1px solid var(--rate-input-border);
+}
+</style>`
 
 export const MOCK_REPO_LABELS: import('@/types/pr').PRLabel[] = [
   { name: 'rate-limiting', color: '0e8a16', description: 'Token bucket & throttling logic' },
@@ -723,12 +730,12 @@ const delayMs = computeBackoffMs(attempt, {
     {
       path: 'src/components/WebhookEndpointCard.vue',
       status: 'modified',
-      additions: 28,
+      additions: 35,
       deletions: 3,
       language: 'vue',
       baseContent: SETTINGS_VUE_BASE,
       headContent: SETTINGS_VUE_HEAD,
-      patch: `@@ -1,14 +1,39 @@
+      patch: `@@ -1,14 +1,46 @@
  <script setup lang="ts">
 +import { ref } from 'vue'
  import type { WebhookEndpoint } from '../types/webhook'
@@ -765,12 +772,19 @@ const delayMs = computeBackoffMs(attempt, {
 +        v-model.number="rateLimit"
 +        type="number"
 +        min="1"
-+        class="w-20 rounded bg-slate-900 px-2 py-1 text-xs"
++        class="rate-limit-input w-20 rounded bg-slate-900 px-2 py-1 text-xs"
 +        @change="saveLimit"
 +      />
 +    </label>
    </div>
- </template>`,
+ </template>
++
++<style scoped>
++.rate-limit-input {
++  --rate-input-border: #334155;
++  border: 1px solid var(--rate-input-border);
++}
++</style>`,
     },
     {
       path: 'src/services/rateLimiter.ts',
