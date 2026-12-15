@@ -110,6 +110,7 @@ import type {
 } from '@/types/pr'
 import { useAuthStore } from './auth'
 import { useSettingsStore } from './settings'
+import { useToastStore } from './toast'
 
 export type AppScreen = 'splash' | 'inbox' | 'review' | 'submitted'
 
@@ -1273,6 +1274,33 @@ export const useReviewStore = defineStore('review', () => {
     }
 
     const settings = useSettingsStore()
+    const toast = useToastStore()
+    if (markingReviewed && !wasAllReviewed && isNowAllReviewed) {
+      toast.show('All files reviewed! Ready to finish.', {
+        tone: 'pine',
+        durationMs: 4500,
+        action: {
+          label: 'Finish Review',
+          onClick: () => {
+            showFinishModal.value = true
+          },
+        },
+      })
+    } else if (
+      markingReviewed &&
+      !settings.autoAdvanceOnReview &&
+      !isNowAllReviewed &&
+      target === currentStep.value?.file.path
+    ) {
+      toast.show('Marked reviewed', {
+        tone: 'pine',
+        durationMs: 2600,
+        action: {
+          label: 'Next unreviewed',
+          onClick: () => nextUnreviewedStep(),
+        },
+      })
+    }
     if (markingReviewed && settings.autoAdvanceOnReview && target === currentStep.value?.file.path) {
       const steps = tourSteps.value
       const nextUnreviewed = steps.findIndex(

@@ -72,6 +72,9 @@ function isItemLoading(owner: string, repo: string, number: number): boolean {
             <h2 class="text-sm font-semibold text-ink">Load Pull Request</h2>
           </div>
           <button
+            type="button"
+            aria-label="Close"
+            title="Close (Esc)"
             class="rounded-lg p-1 text-ink-muted hover:bg-canvas-elevated hover:text-ink disabled:opacity-40"
             :disabled="review.isLoadingPR"
             @click="review.showLoaderModal = false"

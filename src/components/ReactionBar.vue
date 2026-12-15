@@ -13,6 +13,8 @@ const review = useReviewStore()
 const pickerOpen = ref(false)
 const isUpdating = ref(false)
 const hoveredContent = ref<ReactionContent | null>(null)
+const poppedContent = ref<ReactionContent | null>(null)
+let popTimer: ReturnType<typeof setTimeout> | null = null
 
 const REACTION_OPTIONS: Array<{ content: ReactionContent; emoji: string; label: string }> = [
   { content: 'THUMBS_UP', emoji: '👍', label: '+1' },
@@ -67,6 +69,11 @@ async function handleToggle(content: ReactionContent) {
   pickerOpen.value = false
   try {
     await review.toggleCommentReaction(props.subjectId, content)
+    poppedContent.value = content
+    if (popTimer) clearTimeout(popTimer)
+    popTimer = setTimeout(() => {
+      poppedContent.value = null
+    }, 260)
   } catch {
     // Store reverts optimistic update on error
   } finally {
@@ -84,12 +91,13 @@ async function handleToggle(content: ReactionContent) {
     >
       <button
         type="button"
-        class="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] transition-colors"
-        :class="
+        class="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] transition-all active:scale-[0.93]"
+        :class="[
           reaction.viewerHasReacted
             ? 'border-terra-border bg-terra-soft text-terra-text'
-            : 'border-border bg-canvas text-ink-secondary hover:bg-canvas-elevated'
-        "
+            : 'border-border bg-canvas text-ink-secondary hover:bg-canvas-elevated',
+          poppedContent === reaction.content ? 'animate-check-pop' : '',
+        ]"
         :disabled="isUpdating"
         :aria-busy="isUpdating"
         @mouseenter="hoveredContent = reaction.content"

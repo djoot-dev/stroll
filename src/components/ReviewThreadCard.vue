@@ -16,6 +16,7 @@ import { formatShortcut } from '@/services/shortcuts'
 import { extractSuggestionBlocks } from '@/services/suggestions'
 import { useAuthStore } from '@/stores/auth'
 import { useReviewStore } from '@/stores/review'
+import { useToastStore } from '@/stores/toast'
 import type { ReviewThread } from '@/types/pr'
 import CommentEditForm from './CommentEditForm.vue'
 import ConfirmDeleteButton from './ConfirmDeleteButton.vue'
@@ -29,6 +30,7 @@ const props = defineProps<{
 
 const auth = useAuthStore()
 const review = useReviewStore()
+const toast = useToastStore()
 
 const originalLinesForThread = computed<string[] | undefined>(() => {
   if (props.thread.subjectType === 'FILE') return undefined
@@ -169,6 +171,18 @@ async function handleToggleResolve() {
   try {
     await review.toggleThreadResolved(props.thread.id)
     collapsed.value = props.thread.isResolved
+    if (props.thread.isResolved) {
+      toast.show('Thread resolved', {
+        tone: 'pine',
+        durationMs: 3200,
+        action: {
+          label: 'Undo',
+          onClick: () => {
+            void review.toggleThreadResolved(props.thread.id)
+          },
+        },
+      })
+    }
   } catch (err) {
     error.value = err instanceof Error ? err.message : 'Failed to update thread state'
   } finally {
@@ -236,7 +250,7 @@ async function handleToggleResolve() {
       </div>
 
       <button
-        class="inline-flex items-center gap-1 rounded-lg border border-border bg-canvas px-2 py-0.5 text-[10.5px] text-ink-secondary transition-colors hover:bg-canvas-elevated disabled:opacity-40"
+        class="inline-flex items-center gap-1 rounded-lg border border-border bg-canvas px-2 py-0.5 text-[10.5px] text-ink-secondary transition-all hover:bg-canvas-elevated active:scale-[0.97] disabled:opacity-40"
         :disabled="isTogglingResolve"
         :aria-busy="isTogglingResolve"
         @click="handleToggleResolve"
@@ -257,7 +271,8 @@ async function handleToggleResolve() {
     </p>
 
     <!-- Comments & Reply -->
-    <div v-if="!collapsed" class="divide-y divide-border-muted">
+    <Transition name="reveal-down">
+      <div v-if="!collapsed" class="divide-y divide-border-muted">
       <div
         v-for="comment in thread.comments"
         :key="comment.id"
@@ -399,5 +414,6 @@ async function handleToggleResolve() {
         </div>
       </div>
     </div>
+    </Transition>
   </div>
 </template>

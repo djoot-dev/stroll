@@ -19,6 +19,7 @@ withDefaults(
     updatedSinceLastReview?: boolean
     unresolvedCount?: number
     commentCount?: number
+    pendingDraftCount?: number
     canMoveUp?: boolean
     canMoveDown?: boolean
   }>(),
@@ -27,6 +28,7 @@ withDefaults(
     updatedSinceLastReview: false,
     unresolvedCount: 0,
     commentCount: 0,
+    pendingDraftCount: 0,
     canMoveUp: false,
     canMoveDown: false,
   },
@@ -115,14 +117,22 @@ function dirOnly(path: string): string {
           <span
             v-if="unresolvedCount > 0"
             class="inline-flex shrink-0 items-center gap-0.5 rounded-md border border-ochre-border bg-ochre-soft px-1.5 py-0.2 font-mono text-[10px] font-semibold text-ochre-text"
-            :title="`${unresolvedCount} unresolved thread(s)`"
+            :title="`${unresolvedCount} unresolved thread${unresolvedCount === 1 ? '' : 's'}`"
           >
             <MessageSquare class="h-2.5 w-2.5" />
             {{ unresolvedCount }}
           </span>
           <span
-            v-else-if="commentCount > 0"
+            v-if="pendingDraftCount > 0"
+            class="inline-flex shrink-0 items-center gap-0.5 rounded-md border border-terra-border bg-terra-soft px-1.5 py-0.2 font-mono text-[10px] font-semibold text-terra-text"
+            :title="`${pendingDraftCount} pending draft comment${pendingDraftCount === 1 ? '' : 's'}`"
+          >
+            +{{ pendingDraftCount }}
+          </span>
+          <span
+            v-else-if="unresolvedCount === 0 && commentCount > 0"
             class="inline-flex shrink-0 items-center gap-0.5 rounded-md bg-terra-soft px-1.5 py-0.2 font-mono text-[10px] font-medium text-terra-text"
+            :title="`${commentCount} comment${commentCount === 1 ? '' : 's'}`"
           >
             <MessageSquare class="h-2.5 w-2.5" />
             {{ commentCount }}

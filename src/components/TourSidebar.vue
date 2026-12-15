@@ -85,6 +85,14 @@ function isOpeningStackNode(node: PRStackCandidate): boolean {
 }
 const collapsedLayers = ref<Set<ArchitecturalLayer>>(new Set())
 const showHiddenList = ref(false)
+const hoveredStackNode = ref<PRStackCandidate | null>(null)
+
+const activeTrailPercent = computed(() => {
+  if (review.activeView !== 'step' || filteredSteps.value.length <= 1) return 0
+  const idx = filteredSteps.value.findIndex((s) => s.stepIndex === review.currentStepIndex)
+  if (idx <= 0) return 0
+  return Math.round((idx / (filteredSteps.value.length - 1)) * 100)
+})
 
 // --- Options Popover ------------------------------------------------------
 function handleOptionsPointerDown(e: PointerEvent) {
@@ -216,8 +224,12 @@ watch(
 
 const overviewConversationCounts = computed(() => getOverviewConversationCounts(review.pr))
 
+function pendingDraftCountForFile(path: string): number {
+  return review.draftComments.filter((d) => d.path === path).length
+}
+
 function draftCountForFile(path: string): number {
-  const drafts = review.draftComments.filter((d) => d.path === path).length
+  const drafts = pendingDraftCountForFile(path)
   const existing = review.pr?.threads.filter((t) => t.path === path).length ?? 0
   return drafts + existing
 }
@@ -396,11 +408,26 @@ function handleHideGenerated() {
         <!-- Single-line Progress + Remaining Estimate -->
         <div class="space-y-1.5">
           <div class="flex items-center justify-between gap-2 text-[11px] text-ink-muted">
-            <span class="shrink-0 whitespace-nowrap tabular-nums">
+            <span
+              class="shrink-0 whitespace-nowrap tabular-nums"
+              :class="
+                review.tourSteps.length > 0 && review.reviewedCount === review.tourSteps.length
+                  ? 'font-semibold text-pine-text'
+                  : ''
+              "
+            >
               {{ review.reviewedCount }} / {{ review.tourSteps.length }} reviewed
             </span>
             <span
-              v-if="remainingEstimate"
+              v-if="review.tourSteps.length > 0 && review.reviewedCount === review.tourSteps.length"
+              class="animate-check-pop inline-flex shrink-0 items-center gap-1 rounded-full border border-pine-border bg-pine-soft px-1.5 py-0.2 text-[10px] font-semibold text-pine-text"
+              title="All files in this tour have been reviewed!"
+            >
+              <Sparkles class="h-2.5 w-2.5" />
+              <span>All reviewed</span>
+            </span>
+            <span
+              v-else-if="remainingEstimate"
               data-testid="tour-remaining-estimate"
               class="inline-flex min-w-0 items-center gap-1 truncate tabular-nums"
               :class="remainingEstimate.remainingFiles === 0 ? 'text-pine-text' : 'text-ink-muted'"
@@ -493,13 +520,16 @@ function handleHideGenerated() {
             >
               {{ overviewConversationCounts.unresolved }}
             </span>
-            <kbd class="rounded border border-border bg-canvas px-1 font-mono text-[9.5px] text-ink-faint">0</kbd>
+            <kbd
+              class="rounded border border-border bg-canvas px-1 font-mono text-[9.5px] text-ink-faint"
+              title="Shortcut: 0"
+            >0</kbd>
           </span>
         </button>
 
         <div
           v-if="review.prStack"
-          class="flex flex-col gap-1 rounded-lg border border-border-muted bg-canvas px-2.5 py-1.5 text-[10.5px] text-ink-muted"
+          class="relative flex flex-col gap-1 rounded-lg border border-border-muted bg-canvas px-2.5 py-1.5 text-[10.5px] text-ink-muted"
         >
           <div class="flex items-center justify-between gap-2">
             <span class="truncate" :title="`PR stack ${review.prStack.currentPosition}/${review.prStack.totalCount} (base: ${review.pr?.baseRefName})`">
@@ -511,13 +541,17 @@ function handleHideGenerated() {
                 type="button"
                 :disabled="review.isLoadingPR"
                 :aria-busy="isOpeningStackNode(prevStackNode)"
-                :title="`Previous in stack: #${prevStackNode.number}`"
-                class="inline-flex items-center gap-1 rounded border border-border bg-canvas-subtle px-1.5 py-0.5 font-mono text-[10px] text-ink-secondary transition-colors"
+                :title="`Previous in stack: #${prevStackNode.number} — ${prevStackNode.title}`"
+                class="inline-flex items-center gap-1 rounded border border-border bg-canvas-subtle px-1.5 py-0.5 font-mono text-[10px] text-ink-secondary transition-all active:scale-[0.96]"
                 :class="
                   review.isLoadingPR
                     ? 'cursor-not-allowed opacity-60'
                     : 'hover:border-terra-border hover:text-terra-text'
                 "
+                @mouseenter="hoveredStackNode = prevStackNode"
+                @mouseleave="hoveredStackNode = null"
+                @focus="hoveredStackNode = prevStackNode"
+                @blur="hoveredStackNode = null"
                 @click="review.openStackPR(prevStackNode)"
               >
                 <Loader2 v-if="isOpeningStackNode(prevStackNode)" class="h-2.5 w-2.5 animate-spin" />
@@ -528,13 +562,17 @@ function handleHideGenerated() {
                 type="button"
                 :disabled="review.isLoadingPR"
                 :aria-busy="isOpeningStackNode(nextStackNode)"
-                :title="`Next in stack: #${nextStackNode.number}`"
-                class="inline-flex items-center gap-1 rounded border border-border bg-canvas-subtle px-1.5 py-0.5 font-mono text-[10px] text-ink-secondary transition-colors"
+                :title="`Next in stack: #${nextStackNode.number} — ${nextStackNode.title}`"
+                class="inline-flex items-center gap-1 rounded border border-border bg-canvas-subtle px-1.5 py-0.5 font-mono text-[10px] text-ink-secondary transition-all active:scale-[0.96]"
                 :class="
                   review.isLoadingPR
                     ? 'cursor-not-allowed opacity-60'
                     : 'hover:border-terra-border hover:text-terra-text'
                 "
+                @mouseenter="hoveredStackNode = nextStackNode"
+                @mouseleave="hoveredStackNode = null"
+                @focus="hoveredStackNode = nextStackNode"
+                @blur="hoveredStackNode = null"
                 @click="review.openStackPR(nextStackNode)"
               >
                 <Loader2 v-if="isOpeningStackNode(nextStackNode)" class="h-2.5 w-2.5 animate-spin" />
@@ -548,6 +586,27 @@ function handleHideGenerated() {
             :title="`Base branch: ${review.pr?.baseRefName}`"
           >
             vs <code class="font-mono text-ink-secondary">{{ review.pr?.baseRefName }}</code>
+          </div>
+          <div
+            v-if="hoveredStackNode"
+            role="tooltip"
+            class="animate-pop-in stroll-elevated absolute top-full right-0 left-0 z-30 mt-1 space-y-1 rounded-xl border border-border bg-canvas-subtle p-2.5 text-[11px] shadow-md"
+          >
+            <div class="flex items-center justify-between gap-2">
+              <span class="font-mono font-semibold text-terra-text">#{{ hoveredStackNode.number }}</span>
+              <span
+                class="rounded border px-1.5 py-0.2 font-mono text-[9.5px]"
+                :class="
+                  hoveredStackNode.isDraft
+                    ? 'border-border bg-canvas-elevated text-ink-muted'
+                    : 'border-pine-border bg-pine-soft text-pine-text'
+                "
+              >
+                {{ hoveredStackNode.isDraft ? 'Draft' : 'Open' }}
+              </span>
+            </div>
+            <p class="line-clamp-2 font-medium leading-snug text-ink">{{ hoveredStackNode.title }}</p>
+            <p class="truncate font-mono text-[10px] text-ink-faint">{{ hoveredStackNode.headRefName }}</p>
           </div>
         </div>
         <div
@@ -780,6 +839,7 @@ function handleHideGenerated() {
                 :updated-since-last-review="isUpdatedSinceLastReview(step.file.path)"
                 :unresolved-count="unresolvedCountForFile(step.file.path)"
                 :comment-count="draftCountForFile(step.file.path)"
+                :pending-draft-count="pendingDraftCountForFile(step.file.path)"
                 @select="review.goToStep(step.stepIndex)"
                 @toggle-pin="review.togglePinStep(step.file.path)"
                 @toggle-hide="review.toggleHideStep(step.file.path)"
@@ -793,8 +853,13 @@ function handleHideGenerated() {
           <!-- Subtle vertical trail rail connecting the stepping stones -->
           <div
             v-if="filteredSteps.length > 1"
-            class="pointer-events-none absolute top-5 bottom-5 left-[17px] w-px bg-border"
-          />
+            class="pointer-events-none absolute top-5 bottom-5 left-[17px] w-px overflow-hidden bg-border"
+          >
+            <div
+              class="w-full bg-terra/75 transition-all duration-300 ease-out"
+              :style="{ height: `${activeTrailPercent}%` }"
+            />
+          </div>
 
           <TourStepItem
             v-for="step in filteredSteps"
@@ -806,6 +871,7 @@ function handleHideGenerated() {
             :updated-since-last-review="isUpdatedSinceLastReview(step.file.path)"
             :unresolved-count="unresolvedCountForFile(step.file.path)"
             :comment-count="draftCountForFile(step.file.path)"
+            :pending-draft-count="pendingDraftCountForFile(step.file.path)"
             :can-move-up="step.stepIndex > 0"
             :can-move-down="step.stepIndex < review.tourSteps.length - 1"
             @select="review.goToStep(step.stepIndex)"

@@ -66,12 +66,12 @@ const settings = useSettingsStore()
 
 <template>
   <template v-for="row in rows" :key="row.key">
-    <div class="grid grid-cols-2 divide-x divide-border-muted">
+    <div class="group/split-row grid grid-cols-2 divide-x divide-border-muted">
       <div
         v-for="(cellLine, sideIdx) in [row.left, row.right]"
         :key="sideIdx"
         :data-diff-line-key="cellLine?.key"
-        class="group flex min-w-0 items-stretch"
+        class="group flex min-w-0 items-stretch transition-colors duration-200"
         :class="[
           !isGap ? 'border-l-2' : '',
           cellLine
@@ -82,8 +82,8 @@ const settings = useSettingsStore()
                       selectionRowClass(cellLine.key),
                     ]
                   : isGap
-                    ? 'hover:bg-diff-hover'
-                    : diffLineSurfaceClass(cellLine),
+                    ? 'hover:bg-diff-hover group-hover/split-row:bg-diff-hover/60'
+                    : [diffLineSurfaceClass(cellLine), 'group-hover/split-row:brightness-[0.985] dark:group-hover/split-row:brightness-110'],
                 flashLineKey === cellLine.key
                   ? 'ring-2 ring-inset ring-terra bg-terra-soft/40'
                   : activeMatchKey === cellLine.key
