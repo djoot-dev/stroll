@@ -177,6 +177,8 @@ const KIND_LABELS: Record<string, string> = {
   variable: 'local',
   field: 'field',
   method: 'method',
+  cssClass: 'css class',
+  cssVar: 'css var',
 }
 
 const kindLabel = computed(() =>

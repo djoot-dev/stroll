@@ -19,6 +19,7 @@ import {
   findLocalUsagesInScope,
   type FileLocalScope,
 } from './localSymbols'
+import { extractCssDeclarations, hasCssSymbolUsageInLine } from './cssSymbols'
 
 export { buildFileLocalScope, type FileLocalScope }
 
@@ -35,6 +36,8 @@ export type SymbolKind =
   | 'variable'
   | 'field'
   | 'component'
+  | 'cssClass'
+  | 'cssVar'
   | 'other'
 
 export interface SymbolDeclaration {
@@ -144,6 +147,10 @@ function normalizeKind(raw: string): SymbolKind {
       return 'field'
     case 'component':
       return 'component'
+    case 'cssClass':
+      return 'cssClass'
+    case 'cssVar':
+      return 'cssVar'
     default:
       return 'other'
   }
@@ -268,6 +275,7 @@ interface ExtractedDeclaration {
   valueNote: ConstValueNote | null
   scopeLabel?: string | null
   fileLocal: boolean
+  language?: string
 }
 
 /** Enum header (+ opening brace), an ellipsis for skipped members, then the member itself. */
@@ -357,6 +365,28 @@ function extractDeclarationsFromContent(
       valueNote: null,
       scopeLabel: method.containerName,
       fileLocal: method.fileLocal,
+    })
+  }
+
+  for (const decl of extractCssDeclarations(content, language, path)) {
+    if (map.has(decl.name)) continue
+    const { snippet, fullText, totalLines } = sliceDeclaration(
+      lines,
+      decl.startIdx,
+      decl.endIdx,
+      DEFAULT_SNIPPET_LINES,
+    )
+    map.set(decl.name, {
+      line: decl.startIdx + 1,
+      kind: decl.kind,
+      docComment: extractLeadingDocComment(lines, decl.startIdx),
+      snippet,
+      totalLines,
+      signature: fullText,
+      value: decl.value,
+      valueNote: null,
+      fileLocal: decl.fileLocal,
+      language: decl.language,
     })
   }
 
@@ -517,7 +547,7 @@ export function buildPRSymbolIndex(files: PRFile[]): PRSymbolIndex {
         kind: headInfo.kind,
         path: file.path,
         line: headInfo.line,
-        language: file.language,
+        language: headInfo.language ?? file.language,
         docComment: headInfo.docComment,
         headSnippet: headInfo.snippet,
         baseSnippet: baseInfo?.snippet ?? null,
@@ -543,7 +573,7 @@ export function buildPRSymbolIndex(files: PRFile[]): PRSymbolIndex {
         kind: baseInfo.kind,
         path: file.path,
         line: baseInfo.line,
-        language: file.language,
+        language: baseInfo.language ?? file.language,
         docComment: baseInfo.docComment,
         headSnippet: '',
         baseSnippet: baseInfo.snippet,
@@ -1091,10 +1121,17 @@ export function findUsagesInPR(
   limit?: number,
   side: HoverSide = 'head',
   baseDeclLine?: number | null,
+  kind?: SymbolKind,
 ): SymbolUsagesResult {
   const rawUsages: SymbolUsage[] = []
   const escaped = symbolName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   const wordRegex = new RegExp(`\\b${escaped}\\b`)
+  const isCssSymbol =
+    kind === 'cssClass' || kind === 'cssVar' || symbolName.startsWith('--')
+  const matchesLine = (originalLine: string, maskedLine: string): boolean =>
+    isCssSymbol
+      ? hasCssSymbolUsageInLine(originalLine, maskedLine, symbolName)
+      : wordRegex.test(maskedLine)
 
   for (const file of files) {
     const patchChanges = extractPatchLineChanges(file.patch)
@@ -1109,7 +1146,7 @@ export function findUsagesInPR(
       for (let i = 0; i < originalLines.length; i++) {
         const lineNum = i + 1
         if (file.path === declPath && lineNum === declLine) continue
-        if (wordRegex.test(maskedLines[i] ?? '')) {
+        if (matchesLine(originalLines[i], maskedLines[i] ?? '')) {
           rawUsages.push({
             path: file.path,
             line: lineNum,
@@ -1128,7 +1165,7 @@ export function findUsagesInPR(
         for (let i = 0; i < originalLines.length; i++) {
           const lineNum = i + 1
           if (file.path === declPath && (lineNum === declLine || lineNum === baseDeclLine)) continue
-          if (wordRegex.test(maskedLines[i] ?? '')) {
+          if (matchesLine(originalLines[i], maskedLines[i] ?? '')) {
             rawUsages.push({
               path: file.path,
               line: lineNum,
@@ -1141,7 +1178,7 @@ export function findUsagesInPR(
         for (const del of patchChanges.deletedLines) {
           if (file.path === declPath && (del.line === declLine || del.line === baseDeclLine)) continue
           const masked = maskCommentsAndStrings(del.content, file.language)
-          if (wordRegex.test(masked)) {
+          if (matchesLine(del.content, masked)) {
             rawUsages.push({
               path: file.path,
               line: del.line,
@@ -1161,7 +1198,7 @@ export function findUsagesInPR(
       for (let i = 0; i < originalLines.length; i++) {
         const lineNum = i + 1
         if (file.path === declPath && lineNum === declLine) continue
-        if (wordRegex.test(maskedLines[i] ?? '')) {
+        if (matchesLine(originalLines[i], maskedLines[i] ?? '')) {
           rawUsages.push({
             path: file.path,
             line: lineNum,
@@ -1173,7 +1210,7 @@ export function findUsagesInPR(
     } else {
       for (const added of patchChanges.addedLines) {
         if (file.path === declPath && added.line === declLine) continue
-        if (wordRegex.test(maskCommentsAndStrings(added.content, file.language))) {
+        if (matchesLine(added.content, maskCommentsAndStrings(added.content, file.language))) {
           rawUsages.push({
             path: file.path,
             line: added.line,
@@ -1184,7 +1221,7 @@ export function findUsagesInPR(
       }
       for (const ctx of patchChanges.contextLines) {
         if (file.path === declPath && ctx.line === declLine) continue
-        if (wordRegex.test(maskCommentsAndStrings(ctx.content, file.language))) {
+        if (matchesLine(ctx.content, maskCommentsAndStrings(ctx.content, file.language))) {
           rawUsages.push({
             path: file.path,
             line: ctx.line,
@@ -1204,7 +1241,7 @@ export function findUsagesInPR(
       ) {
         continue
       }
-      if (wordRegex.test(maskCommentsAndStrings(del.content, file.language))) {
+      if (matchesLine(del.content, maskCommentsAndStrings(del.content, file.language))) {
         rawUsages.push({
           path: file.path,
           line: del.line,
@@ -1635,6 +1672,7 @@ export function resolveHoverSymbol(
     undefined,
     usageSide,
     declaration.baseLine,
+    declaration.kind,
   )
 
   return {
@@ -2065,6 +2103,7 @@ export async function resolveHoverSymbolWithRepoFallback(
     undefined,
     'head',
     declaration.baseLine,
+    declaration.kind,
   )
 
   return {

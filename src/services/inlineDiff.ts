@@ -1,4 +1,8 @@
-import { isNonHoverableHighlightClass, type HighlightSpan } from './highlighter'
+import {
+  isNonHoverableHighlightClass,
+  isStringHighlightClass,
+  type HighlightSpan,
+} from './highlighter'
 
 export interface InlineChangeRange {
   /** 0-based inclusive character offset in line content */
@@ -41,6 +45,31 @@ const NON_WS_TOKEN_RE = /[\p{L}\p{N}_$]+|[^\s]/gu
 const WORD_TOKEN_RE = /^[\p{L}\p{N}_$]+$/u
 const IDENT_SPLIT_RE = /([A-Za-z_$][\w$]*)/g
 const IDENT_TEST_RE = /^[A-Za-z_$][\w$]*$/
+const CSS_IDENT_SPLIT_RE = /(--[A-Za-z_][\w-]*|[A-Za-z_$][\w$-]*)/g
+const CSS_IDENT_TEST_RE = /^(?:--[A-Za-z_][\w-]*|[A-Za-z_$][\w$-]*)$/
+const SINGLE_CSS_TOKEN_RE = /^(?:--[A-Za-z_][\w-]*|[A-Za-z_][\w-]*-[\w-]*)$/
+const UNHIGHLIGHTED_CSS_HINT_RE = /--[A-Za-z_][\w-]*|\.[A-Za-z_][\w-]*-[\w-]*/
+const CLASS_ATTR_DIRECT_BEFORE_RE = /(?:^|[\s<:])(?:v-bind:class|:?class|className)\s*=\s*$/
+const CLASS_ATTR_EXPR_START_RE = /(?:^|[\s<:])(?:v-bind:class|:?class|className)\s*=\s*\{/g
+const CSS_VAR_CALL_BEFORE_RE = /(?:\bvar\(\s*|(?:getPropertyValue|setProperty)\(\s*['"])$/
+
+function isBeforeSpanInClassAttr(beforeSpan: string): boolean {
+  if (CLASS_ATTR_DIRECT_BEFORE_RE.test(beforeSpan)) return true
+  CLASS_ATTR_EXPR_START_RE.lastIndex = 0
+  let lastMatchEnd = -1
+  let m: RegExpExecArray | null
+  while ((m = CLASS_ATTR_EXPR_START_RE.exec(beforeSpan)) !== null) {
+    lastMatchEnd = m.index + m[0].length
+  }
+  if (lastMatchEnd < 0) return false
+  let depth = 1
+  for (let i = lastMatchEnd; i < beforeSpan.length; i++) {
+    if (beforeSpan[i] === '{') depth += 1
+    else if (beforeSpan[i] === '}') depth -= 1
+    if (depth <= 0) return false
+  }
+  return depth > 0
+}
 
 function tokenizeLine(line: string): InlineToken[] {
   const tokens: InlineToken[] = []
@@ -539,6 +568,9 @@ function resolveHoverIdent(
   piece: string,
   symbolIndex: TokenSymbolLookup,
 ): string | null {
+  if (piece.startsWith('--') || piece.includes('-')) {
+    return symbolIndex.has(piece) ? piece : null
+  }
   const before = lineText.slice(Math.max(0, start - 128), start)
   const q = QUALIFIER_BEFORE_RE.exec(before)
   const isCallOrGeneric = CALL_OR_GENERIC_AFTER_RE.test(lineText.slice(end))
@@ -566,18 +598,45 @@ export function buildLineTokenParts(
   let rangeIdx = 0
 
   for (const sp of spans) {
-    const suppressHover = isNonHoverableHighlightClass(sp.className)
-    const pieces = sp.text.split(IDENT_SPLIT_RE)
+    const nonHoverable = isNonHoverableHighlightClass(sp.className)
+    const isStringSpan = nonHoverable && isStringHighlightClass(sp.className)
+    const beforeSpan = isStringSpan
+      ? lineText.slice(Math.max(0, charOffset - 160), charOffset)
+      : ''
+    const inClassAttr = isStringSpan && isBeforeSpanInClassAttr(beforeSpan)
+    const hasVarInString = isStringSpan && !inClassAttr && sp.text.includes('--')
+
+    const suppressAllInSpan = nonHoverable && !inClassAttr && !hasVarInString
+    const useCssTokenizer =
+      inClassAttr ||
+      hasVarInString ||
+      (!nonHoverable &&
+        (SINGLE_CSS_TOKEN_RE.test(sp.text) ||
+          (!sp.className && UNHIGHLIGHTED_CSS_HINT_RE.test(sp.text))))
+
+    const splitRe = useCssTokenizer ? CSS_IDENT_SPLIT_RE : IDENT_SPLIT_RE
+    const testRe = useCssTokenizer ? CSS_IDENT_TEST_RE : IDENT_TEST_RE
+    const pieces = sp.text.split(splitRe)
+
     for (const piece of pieces) {
       if (!piece) continue
       const pieceStart = charOffset
       const pieceEnd = charOffset + piece.length
       charOffset = pieceEnd
 
-      const ident =
-        !suppressHover && IDENT_TEST_RE.test(piece)
-          ? resolveHoverIdent(lineText, pieceStart, pieceEnd, piece, symbolIndex)
-          : null
+      let ident: string | null = null
+      if (!suppressAllInSpan && testRe.test(piece)) {
+        if (hasVarInString) {
+          if (
+            piece.startsWith('--') &&
+            CSS_VAR_CALL_BEFORE_RE.test(lineText.slice(Math.max(0, pieceStart - 40), pieceStart))
+          ) {
+            ident = symbolIndex.has(piece) ? piece : null
+          }
+        } else {
+          ident = resolveHoverIdent(lineText, pieceStart, pieceEnd, piece, symbolIndex)
+        }
+      }
 
       if (!ranges) {
         parts.push({

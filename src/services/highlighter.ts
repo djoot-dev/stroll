@@ -74,6 +74,13 @@ const NON_HOVERABLE_SYNTAX_CLASSES = new Set(
   ].filter((cls): cls is string => Boolean(cls)),
 )
 
+const STRING_SYNTAX_CLASSES = new Set(
+  [
+    strollHighlightStyle.style([tags.string]),
+    strollHighlightStyle.style([tags.special(tags.string)]),
+  ].filter((cls): cls is string => Boolean(cls)),
+)
+
 /**
  * Returns true if `className` represents a comment, string literal, template string
  * literal text, or regular expression span where identifier hovers should be suppressed.
@@ -86,6 +93,23 @@ export function isNonHoverableHighlightClass(className: string): boolean {
     if (/comment|string|regexp/i.test(cls)) return true
   }
   return false
+}
+
+/**
+ * Returns true if `className` represents a string literal or template string span
+ * (excluding comments and regular expressions).
+ */
+export function isStringHighlightClass(className: string): boolean {
+  if (!className) return false
+  let hasString = false
+  for (const cls of className.split(/\s+/)) {
+    if (!cls) continue
+    if (/comment|regexp/i.test(cls)) return false
+    if (STRING_SYNTAX_CLASSES.has(cls) || /string/i.test(cls)) {
+      hasString = true
+    }
+  }
+  return hasString
 }
 
 let syntaxStylesMounted = false
