@@ -10,7 +10,7 @@ import { useSettingsStore } from '@/stores/settings'
 import type { DiffSide, DraftComment, ReviewThread } from '@/types/pr'
 import DiffInlineComments from './DiffInlineComments.vue'
 
-defineProps<{
+const props = defineProps<{
   rows: SplitDiffRow[]
   segmentLines: DiffLine[]
   isGap?: boolean
@@ -62,6 +62,25 @@ const emit = defineEmits<{
 }>()
 
 const settings = useSettingsStore()
+
+function handleCellMouseEnter(cellLine: DiffLine | null) {
+  if (!cellLine) return
+  emit(
+    'line-mouse-enter',
+    cellLine,
+    props.segmentLines,
+    props.isGap ? 0 : props.segmentLines.indexOf(cellLine),
+  )
+  if (!props.isGap && cellLine.moved) {
+    emit('hover-moved-region', cellLine.moved.moveId)
+  }
+}
+
+function handleCellMouseLeave(cellLine: DiffLine | null) {
+  if (!props.isGap && cellLine?.moved) {
+    emit('hover-moved-region', null)
+  }
+}
 </script>
 
 <template>
@@ -83,7 +102,9 @@ const settings = useSettingsStore()
                     ]
                   : isGap
                     ? 'hover:bg-diff-hover group-hover/split-row:bg-diff-hover/60'
-                    : [diffLineSurfaceClass(cellLine), 'group-hover/split-row:brightness-[0.985] dark:group-hover/split-row:brightness-110'],
+                    : cellLine.moved
+                      ? diffLineSurfaceClass(cellLine)
+                      : [diffLineSurfaceClass(cellLine), 'group-hover/split-row:brightness-[0.985] dark:group-hover/split-row:brightness-110'],
                 flashLineKey === cellLine.key
                   ? 'ring-2 ring-inset ring-terra bg-terra-soft/40'
                   : activeMatchKey === cellLine.key
@@ -97,15 +118,8 @@ const settings = useSettingsStore()
               ]
             : [!isGap ? 'border-l-transparent' : '', 'bg-canvas-subtle/40'],
         ]"
-        @mouseenter="
-          cellLine &&
-            emit(
-              'line-mouse-enter',
-              cellLine,
-              segmentLines,
-              isGap ? 0 : segmentLines.indexOf(cellLine),
-            )
-        "
+        @mouseenter="handleCellMouseEnter(cellLine)"
+        @mouseleave="handleCellMouseLeave(cellLine)"
         @wheel="emit('split-cell-wheel', $event, sideIdx === 0 ? 'left' : 'right')"
       >
         <template v-if="cellLine">
@@ -186,8 +200,6 @@ const settings = useSettingsStore()
             data-moved-badge
             class="my-0.5 ml-2 mr-2 inline-flex shrink-0 items-center gap-1 self-center rounded-full border border-diff-move-badge-border bg-diff-move-badge-bg px-2 py-0.5 font-sans text-[10px] font-medium text-diff-move-text transition-opacity hover:opacity-85"
             @click.stop="emit('jump-to-moved-peer', cellLine.moved)"
-            @mouseenter="emit('hover-moved-region', cellLine.moved.moveId)"
-            @mouseleave="emit('hover-moved-region', null)"
           >
             <ArrowRightLeft class="h-2.5 w-2.5 shrink-0" />
             <span>{{ movedBadgeLabel(cellLine) }}</span>
