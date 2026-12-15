@@ -744,6 +744,15 @@ describe('TourSidebar stack navigation', () => {
     await nextTick()
     expect(goToStepSpy).toHaveBeenCalled()
 
+    const updatedSegments = findNodes(
+      root,
+      (n) => n.props['data-testid'] === 'tour-progress-layer-segment',
+    )
+    expect(String(updatedSegments[1].props.class)).toContain('ring-offset-1')
+    expect(String(updatedSegments[1].props.class)).toContain('bg-terra-soft')
+    expect(String(updatedSegments[0].props.class)).toContain('opacity-70')
+    expect(String(updatedSegments[0].props.class)).not.toContain('ring-offset-1')
+
     app.unmount()
   })
 })
