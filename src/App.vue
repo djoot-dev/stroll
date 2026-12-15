@@ -16,6 +16,7 @@ import SearchPalette from '@/components/SearchPalette.vue'
 import SettingsModal from '@/components/SettingsModal.vue'
 import ShortcutsCheatsheetModal from '@/components/ShortcutsCheatsheetModal.vue'
 import SplashScreen from '@/components/SplashScreen.vue'
+import ToastHost from '@/components/ToastHost.vue'
 import TopBar from '@/components/TopBar.vue'
 import TourSidebar from '@/components/TourSidebar.vue'
 import UpdateIndicator from '@/components/UpdateIndicator.vue'
@@ -582,7 +583,7 @@ onBeforeUnmount(() => {
 
             <!-- Bottom Step Pager -->
             <div
-              class="mx-auto mb-10 flex max-w-6xl items-center justify-between border-t border-border-muted px-5 pt-4"
+              class="mx-auto mb-12 flex max-w-6xl items-center justify-between border-t border-border-muted px-5 pt-4"
             >
               <button
                 class="stroll-card inline-flex items-center gap-1.5 rounded-xl border border-border bg-canvas-subtle px-4 py-2 text-xs font-medium text-ink-secondary transition-all hover:bg-canvas-elevated active:scale-[0.98] disabled:opacity-40"
@@ -590,7 +591,7 @@ onBeforeUnmount(() => {
                 @click="review.prevStep()"
               >
                 <ChevronLeft class="h-4 w-4" />
-                <span>Previous Step</span>
+                <span>Previous step</span>
               </button>
 
               <button
@@ -598,7 +599,7 @@ onBeforeUnmount(() => {
                 class="inline-flex items-center gap-1.5 rounded-xl bg-terra px-4 py-2 text-xs font-semibold text-white shadow-xs transition-all hover:bg-terra-hover active:scale-[0.98]"
                 @click="review.nextStep()"
               >
-                <span>Next Step</span>
+                <span>Next step</span>
                 <ChevronRight class="h-4 w-4" />
               </button>
 
@@ -641,21 +642,40 @@ onBeforeUnmount(() => {
         v-if="review.zenMode"
         role="region"
         aria-label="Zen mode controls"
-        class="fixed right-6 top-3 z-30 flex items-center gap-1.5 rounded-full border border-border bg-canvas-subtle/90 px-2.5 py-1 text-xs opacity-60 shadow-md backdrop-blur-md transition-opacity duration-200 hover:opacity-100 focus-within:opacity-100"
+        class="fixed right-6 top-3 z-30 flex items-center gap-1 rounded-full border border-border bg-canvas-subtle/90 px-2 py-1 text-xs opacity-70 shadow-md backdrop-blur-md transition-opacity duration-200 hover:opacity-100 focus-within:opacity-100"
       >
-        <span
-          v-if="review.tourSteps.length > 0"
-          class="px-1.5 font-mono text-[11px] font-medium text-ink-secondary"
-        >
-          <template v-if="review.activeView === 'overview'">Overview</template>
-          <template v-else>Step {{ review.currentStepIndex + 1 }}/{{ review.tourSteps.length }}</template>
-        </span>
+        <div v-if="review.tourSteps.length > 0" class="flex items-center gap-0.5">
+          <button
+            type="button"
+            class="rounded-full p-1 text-ink-secondary transition-all hover:bg-canvas-elevated hover:text-ink active:scale-[0.95] disabled:opacity-35"
+            :disabled="review.activeView === 'overview' || review.currentStepIndex === 0"
+            aria-label="Previous step"
+            title="Previous step (H or ←)"
+            @click="review.prevStep()"
+          >
+            <ChevronLeft class="h-3.5 w-3.5" />
+          </button>
+          <span class="px-1 font-mono text-[11px] font-medium whitespace-nowrap text-ink-secondary">
+            <template v-if="review.activeView === 'overview'">Overview</template>
+            <template v-else>Step {{ review.currentStepIndex + 1 }}/{{ review.tourSteps.length }}</template>
+          </span>
+          <button
+            type="button"
+            class="rounded-full p-1 text-ink-secondary transition-all hover:bg-canvas-elevated hover:text-ink active:scale-[0.95] disabled:opacity-35"
+            :disabled="review.activeView === 'step' && review.currentStepIndex >= review.tourSteps.length - 1"
+            :aria-label="review.activeView === 'overview' ? 'Start Tour' : 'Next step'"
+            :title="review.activeView === 'overview' ? 'Start Tour (L or →)' : 'Next step (L or →)'"
+            @click="review.nextStep()"
+          >
+            <ChevronRight class="h-3.5 w-3.5" />
+          </button>
+        </div>
 
         <template v-if="review.activeView === 'step' && review.currentStep">
           <span class="h-3.5 w-px bg-border-muted" aria-hidden="true" />
           <button
             type="button"
-            class="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium transition-colors"
+            class="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium whitespace-nowrap transition-all active:scale-[0.97]"
             :class="
               review.isStepReviewed(review.currentStep.file.path)
                 ? 'bg-pine-soft text-pine-text hover:bg-pine-soft/80'
@@ -664,7 +684,10 @@ onBeforeUnmount(() => {
             title="Mark step reviewed (M)"
             @click="review.toggleReviewed()"
           >
-            <Check class="h-3 w-3" />
+            <Check
+              class="h-3 w-3"
+              :class="{ 'animate-check-pop': review.isStepReviewed(review.currentStep.file.path) }"
+            />
             <span>{{ review.isStepReviewed(review.currentStep.file.path) ? 'Reviewed' : 'Mark Reviewed' }}</span>
             <kbd class="rounded border border-border-muted bg-canvas px-1 font-mono text-[9.5px] text-ink-faint">M</kbd>
           </button>
@@ -674,7 +697,7 @@ onBeforeUnmount(() => {
 
         <button
           type="button"
-          class="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium text-ink-secondary transition-colors hover:bg-canvas-elevated hover:text-ink"
+          class="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium whitespace-nowrap text-ink-secondary transition-all hover:bg-canvas-elevated hover:text-ink active:scale-[0.97]"
           title="Exit Zen Mode (Esc or Z)"
           @click="review.toggleZenMode(false)"
         >
@@ -700,4 +723,5 @@ onBeforeUnmount(() => {
   <PRLoadingOverlay />
   <FinishReviewModal />
   <MarkdownImageLightbox />
+  <ToastHost />
 </template>

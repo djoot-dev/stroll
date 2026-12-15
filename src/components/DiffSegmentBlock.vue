@@ -89,10 +89,10 @@ const settings = useSettingsStore()
 
     <template v-else>
       <div
-        class="sticky left-0 flex w-[100cqw] items-center justify-between border-y border-border-muted bg-canvas-subtle/80 px-4 py-0.5 font-sans text-[10px] text-ink-muted"
+        class="animate-pop-in sticky left-0 flex w-[100cqw] items-center justify-between border-y border-border-muted bg-canvas-subtle/80 px-4 py-0.5 font-sans text-[10px] text-ink-muted"
       >
         <span>Expanded unchanged context ({{ segment.lineCount }} lines)</span>
-        <button class="hover:text-ink" @click="emit('toggle-gap', segment.id)">Collapse</button>
+        <button class="transition-colors hover:text-ink" @click="emit('toggle-gap', segment.id)">Collapse</button>
       </div>
 
       <DiffSplitPane
@@ -141,7 +141,7 @@ const settings = useSettingsStore()
       <template v-else v-for="line in segment.lines" :key="line.key">
         <div
           :data-diff-line-key="line.key"
-          class="group flex items-stretch border-l-2 border-l-transparent"
+          class="group flex items-stretch border-l-2 border-l-transparent transition-colors duration-200"
           :class="[
             selectedKeys.has(line.key) ? selectionRowClass(line.key) : 'hover:bg-diff-hover',
             flashLineKey === line.key

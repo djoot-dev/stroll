@@ -19,6 +19,7 @@ import {
 } from '@lucide/vue'
 import { computed, nextTick, ref, watch } from 'vue'
 import { buildPRSymbolIndex, type PRSymbolIndex } from '@/services/codeContext'
+import { formatThreadCollapsedSnippet } from '@/services/conversation'
 import { localBranchForPR } from '@/services/localCheckout'
 import { openExternalUrl } from '@/services/native'
 import { useCheckoutStore } from '@/stores/checkout'
@@ -277,7 +278,7 @@ const items = computed<PaletteItem[]>(() => {
             id: `thread:${thread.id}`,
             kind: 'thread',
             title: thread.subjectType === 'FILE' ? `${thread.path} (file)` : `${thread.path}:${thread.line}`,
-            subtitle: `${statusPrefix ? `${statusPrefix} ` : ''}${body.slice(0, 90)}`,
+            subtitle: `${statusPrefix ? `${statusPrefix} ` : ''}${formatThreadCollapsedSnippet(body, 90)}`,
             path: thread.path,
             line: thread.subjectType === 'FILE' ? undefined : thread.line,
           })

@@ -160,14 +160,15 @@ onBeforeUnmount(() => {
 <template>
   <!-- Compact Sticky Step Header (appears when full Step Header scrolls out of view) -->
   <div class="sticky top-0 z-20 h-0 overflow-visible">
-    <div
-      v-show="isHeaderScrolledOut"
-      ref="compactHeaderRef"
-      class="-mx-5 bg-canvas px-5 pt-2 pb-1.5"
-    >
+    <Transition name="reveal-down">
       <div
-        class="stroll-card flex flex-nowrap items-center justify-between gap-3 rounded-xl border border-border bg-canvas-subtle/95 px-3.5 py-1.5 shadow-sm"
+        v-show="isHeaderScrolledOut"
+        ref="compactHeaderRef"
+        class="-mx-5 bg-canvas px-5 pt-2 pb-1.5"
       >
+        <div
+          class="stroll-card flex flex-nowrap items-center justify-between gap-3 rounded-xl border border-border bg-canvas-subtle/95 px-3.5 py-1.5 shadow-sm"
+        >
         <div class="group/path flex min-w-0 flex-1 items-center gap-2">
           <span
             v-if="isGeneratedStep"
@@ -258,7 +259,7 @@ onBeforeUnmount(() => {
                 ? 'Mark as unreviewed (M)'
                 : 'Mark as reviewed (M)'
             "
-            class="inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] font-medium transition-colors"
+            class="inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] font-medium transition-all active:scale-[0.97]"
             :class="
               review.isStepReviewed(step.file.path)
                 ? 'border-pine-border bg-pine-soft text-pine-text'
@@ -266,12 +267,16 @@ onBeforeUnmount(() => {
             "
             @click="review.toggleReviewed(step.file.path)"
           >
-            <CheckCircle2 class="h-3 w-3" />
+            <CheckCircle2
+              class="h-3 w-3"
+              :class="{ 'animate-check-pop': review.isStepReviewed(step.file.path) }"
+            />
             <span>{{ review.isStepReviewed(step.file.path) ? 'Reviewed' : 'Mark Reviewed' }}</span>
           </button>
         </div>
       </div>
-    </div>
+      </div>
+    </Transition>
   </div>
 
   <!-- Step Header -->
@@ -354,7 +359,7 @@ onBeforeUnmount(() => {
             ? 'Mark as unreviewed (M)'
             : 'Mark as reviewed (M)'
         "
-        class="inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors"
+        class="inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-all active:scale-[0.97]"
         :class="
           review.isStepReviewed(step.file.path)
             ? 'border-pine-border bg-pine-soft text-pine-text'
@@ -362,7 +367,10 @@ onBeforeUnmount(() => {
         "
         @click="review.toggleReviewed(step.file.path)"
       >
-        <CheckCircle2 class="h-3.5 w-3.5" />
+        <CheckCircle2
+          class="h-3.5 w-3.5"
+          :class="{ 'animate-check-pop': review.isStepReviewed(step.file.path) }"
+        />
         <span>{{ review.isStepReviewed(step.file.path) ? 'Reviewed' : 'Mark Reviewed' }}</span>
       </button>
     </div>
@@ -513,11 +521,6 @@ onBeforeUnmount(() => {
               >
                 {{ totalFileCommentCount }}
               </span>
-              <span
-                v-else-if="review.orderedUnresolvedThreads.length > 0"
-                class="h-1.5 w-1.5 rounded-full bg-ochre-text"
-                :title="`${review.orderedUnresolvedThreads.length} unresolved thread${review.orderedUnresolvedThreads.length === 1 ? '' : 's'} in PR`"
-              />
             </button>
           </div>
         </template>

@@ -819,7 +819,8 @@ onBeforeUnmount(() => {
               </button>
               <button
                 type="button"
-                class="inline-flex items-center gap-1.5 rounded-xl border border-ochre-border bg-ochre-soft px-4 py-2 text-xs font-medium text-ochre-text transition-colors hover:bg-canvas-elevated"
+                title="Explore a 7-file stacked PR tour — no GitHub sign-in needed"
+                class="inline-flex items-center gap-1.5 rounded-xl border border-ochre-border bg-ochre-soft px-4 py-2 text-xs font-medium text-ochre-text transition-all hover:bg-canvas-elevated active:scale-[0.98]"
                 @click="handleOpenDemoPR()"
               >
                 <Sparkles class="h-3.5 w-3.5" />
@@ -838,7 +839,8 @@ onBeforeUnmount(() => {
               Paste any PR URL above or try the offline demo tour.
             </p>
             <button
-              class="mt-4 inline-flex items-center gap-1.5 rounded-xl border border-ochre-border bg-ochre-soft px-3.5 py-1.5 text-xs font-medium text-ochre-text transition-colors hover:bg-canvas-elevated"
+              title="Explore a 7-file stacked PR tour — no GitHub sign-in needed"
+              class="mt-4 inline-flex items-center gap-1.5 rounded-xl border border-ochre-border bg-ochre-soft px-3.5 py-1.5 text-xs font-medium text-ochre-text transition-all hover:bg-canvas-elevated active:scale-[0.98]"
               @click="handleOpenDemoPR()"
             >
               <Sparkles class="h-3.5 w-3.5" />
@@ -959,7 +961,8 @@ onBeforeUnmount(() => {
                 :ref="(el) => setCardRef(idx, el)"
                 role="button"
                 :tabindex="review.isLoadingPR ? -1 : 0"
-                class="stroll-card group flex w-full items-center justify-between gap-4 rounded-2xl border px-4 py-3.5 text-left transition-all focus:outline-none focus-visible:border-terra-border"
+                class="stroll-card animate-pop-in group flex w-full items-center justify-between gap-4 rounded-2xl border px-4 py-3.5 text-left transition-all active:scale-[0.995] focus:outline-none focus-visible:border-terra-border"
+                :style="{ animationDelay: `${Math.min(idx, 8) * 30}ms` }"
                 :class="
                   isItemLoading(item.owner, item.repo, item.number)
                     ? 'cursor-wait border-terra-border bg-terra-soft/20'

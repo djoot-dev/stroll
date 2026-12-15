@@ -23,7 +23,9 @@ import {
 } from '@/services/storage'
 import { useReviewStore } from '@/stores/review'
 import { useSettingsStore } from '@/stores/settings'
+import { useToastStore } from '@/stores/toast'
 import type { ReviewEvent } from '@/types/pr'
+import MarkdownContent from './MarkdownContent.vue'
 import MarkdownEditor from './MarkdownEditor.vue'
 
 const DEFAULT_TEMPLATES: ReviewTemplate[] = [
@@ -51,6 +53,7 @@ const DEFAULT_TEMPLATES: ReviewTemplate[] = [
 
 const review = useReviewStore()
 const settings = useSettingsStore()
+const toast = useToastStore()
 
 const summary = ref('')
 const selectedEvent = ref<ReviewEvent>('COMMENT')
@@ -211,6 +214,7 @@ async function handleSaveDraftAndClose() {
     })
   }
   review.showFinishModal = false
+  toast.show('Review draft saved', { tone: 'pine' })
 }
 
 async function handleSubmit() {
@@ -357,7 +361,7 @@ onBeforeUnmount(() => {
                         </template>
                       </MarkdownEditor>
                     </div>
-                    <p v-else class="mt-0.5 line-clamp-2 break-words text-ink">{{ draft.body }}</p>
+                    <MarkdownContent v-else :content="draft.body" class="mt-0.5 line-clamp-2 text-xs text-ink" />
                   </div>
                   <div v-if="editingDraftId !== draft.id" class="flex shrink-0 items-center gap-2">
                     <button
@@ -470,7 +474,7 @@ onBeforeUnmount(() => {
           <!-- Verdict Selector -->
           <div class="grid grid-cols-3 gap-2">
             <button
-              class="flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition-colors"
+              class="flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition-all active:scale-[0.98]"
               :class="
                 selectedEvent === 'COMMENT'
                   ? 'border-terra-border bg-terra-soft text-terra-text'
@@ -483,7 +487,7 @@ onBeforeUnmount(() => {
             </button>
 
             <button
-              class="flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition-colors"
+              class="flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition-all active:scale-[0.98]"
               :class="
                 selectedEvent === 'APPROVE'
                   ? 'border-pine-border bg-pine-soft text-pine-text'
@@ -496,7 +500,7 @@ onBeforeUnmount(() => {
             </button>
 
             <button
-              class="flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition-colors"
+              class="flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition-all active:scale-[0.98]"
               :class="
                 selectedEvent === 'REQUEST_CHANGES'
                   ? 'border-crimson-border bg-crimson-soft text-crimson-text'

@@ -309,7 +309,7 @@ function handleThreadStepperSummaryClick() {
       <!-- Center: Step Progress -->
       <div v-if="review.tourSteps.length > 0" class="flex shrink-0 items-center gap-1.5">
         <button
-          class="shrink-0 rounded-lg border border-border bg-canvas px-2 py-1 text-xs text-ink-secondary transition-colors hover:bg-canvas-elevated disabled:opacity-40"
+          class="shrink-0 rounded-lg border border-border bg-canvas px-2 py-1 text-xs text-ink-secondary transition-all hover:bg-canvas-elevated active:scale-[0.96] disabled:opacity-40"
           :disabled="review.activeView === 'overview' || review.currentStepIndex === 0"
           aria-label="Previous step"
           title="Previous step (H or ←)"
@@ -332,7 +332,7 @@ function handleThreadStepperSummaryClick() {
         </div>
 
         <button
-          class="shrink-0 rounded-lg border border-border bg-canvas px-2 py-1 text-xs text-ink-secondary transition-colors hover:bg-canvas-elevated disabled:opacity-40"
+          class="shrink-0 rounded-lg border border-border bg-canvas px-2 py-1 text-xs text-ink-secondary transition-all hover:bg-canvas-elevated active:scale-[0.96] disabled:opacity-40"
           :disabled="review.activeView === 'step' && review.currentStepIndex >= review.tourSteps.length - 1"
           :aria-label="review.activeView === 'overview' ? 'Start Tour' : 'Next step'"
           :title="review.activeView === 'overview' ? 'Start Tour (L or →)' : 'Next step (L or →)'"
@@ -342,7 +342,7 @@ function handleThreadStepperSummaryClick() {
         </button>
 
         <button
-          class="inline-flex shrink-0 items-center gap-1 rounded-lg border border-border bg-canvas px-2 py-1 text-xs text-ink-secondary transition-colors hover:bg-canvas-elevated disabled:opacity-40"
+          class="inline-flex shrink-0 items-center gap-1 rounded-lg border border-border bg-canvas px-2 py-1 text-xs text-ink-secondary transition-all hover:bg-canvas-elevated active:scale-[0.97] disabled:opacity-40"
           :disabled="!review.hasUnreviewedSteps"
           :title="review.hasUnreviewedSteps ? 'Next unreviewed step (N)' : 'All steps reviewed'"
           @click="review.nextUnreviewedStep()"
@@ -575,7 +575,12 @@ function handleThreadStepperSummaryClick() {
 
         <button
           v-if="review.pr"
-          class="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-pine px-3 py-1 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-pine-hover"
+          class="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-pine px-3 py-1 text-xs font-semibold text-white shadow-xs transition-all hover:bg-pine-hover active:scale-[0.97]"
+          :class="
+            review.tourSteps.length > 0 && !review.hasUnreviewedSteps
+              ? 'ring-2 ring-pine-border shadow-sm'
+              : ''
+          "
           :title="
             review.draftComments.length > 0
               ? `Finish & Submit Review (R) · ${review.draftComments.length} pending draft comment${review.draftComments.length === 1 ? '' : 's'}`
@@ -587,7 +592,8 @@ function handleThreadStepperSummaryClick() {
           <span>Finish Review</span>
           <span
             v-if="review.draftComments.length > 0"
-            class="ml-0.5 rounded-full bg-white/25 px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none text-white"
+            :key="review.draftComments.length"
+            class="animate-check-pop ml-0.5 rounded-full bg-white/25 px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none text-white"
             :aria-label="`${review.draftComments.length} pending draft comments`"
           >
             {{ review.draftComments.length }}
