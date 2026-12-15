@@ -80,4 +80,11 @@ describe('getShortcutGroups', () => {
     expect(linuxKeys).toContain('⇧+↵')
     expect(linuxKeys.some((k) => k.includes('⌘'))).toBe(false)
   })
+
+  it('documents line cursor, range selection, commenting, and hunk/gap shortcuts', () => {
+    const keys = getShortcutGroups(true).flatMap((g) => g.items.flatMap((i) => i.keys))
+    expect(keys).toEqual(
+      expect.arrayContaining(['I', 'V', 'C', '⇧+C', '{', '}', 'E', 'G', '⇧+G']),
+    )
+  })
 })

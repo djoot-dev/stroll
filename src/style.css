@@ -93,6 +93,19 @@
     inset -1px 0 0 var(--stroll-diff-select-edge);
 }
 
+.stroll-diff-cursor {
+  box-shadow:
+    inset 3px 0 0 var(--stroll-sage-text),
+    inset 0 0 0 1px var(--stroll-sage-border);
+  background-color: color-mix(in srgb, var(--stroll-sage-soft) 50%, transparent);
+}
+
+.stroll-diff-cursor-selected {
+  box-shadow:
+    inset 3px 0 0 var(--stroll-sage-text),
+    inset 0 0 0 1px var(--stroll-terra-border);
+}
+
 /*
  * Spinning icons: rotate about the icon's own center and promote to a
  * compositor layer. Without this, WebKit (Tauri's webview) re-rasterizes the

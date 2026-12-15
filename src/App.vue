@@ -21,7 +21,7 @@ import TopBar from '@/components/TopBar.vue'
 import TourSidebar from '@/components/TourSidebar.vue'
 import UpdateIndicator from '@/components/UpdateIndicator.vue'
 import { isModKey } from '@/services/shortcuts'
-import { createSmoothScroller, type ScrollAxisTarget } from '@/services/smoothScroll'
+import { createSmoothScroller } from '@/services/smoothScroll'
 import { runAppStartup } from '@/services/startup'
 import { useAuthStore } from '@/stores/auth'
 import { useReviewStore } from '@/stores/review'
@@ -41,7 +41,7 @@ const SCROLL_HOLD_DELAY_MS = 160
 const SCROLL_SMOOTHING = 10
 const stepTransitionName = ref<'step-next' | 'step-prev'>('step-next')
 const previewScrollRef = ref<HTMLElement | null>(null)
-const diffViewerRef = ref<{ getHorizontalScrollTargets: () => ScrollAxisTarget[] } | null>(null)
+const diffViewerRef = ref<InstanceType<typeof DiffViewer> | null>(null)
 const showCommandPalette = ref(false)
 const showShortcutsModal = ref(false)
 
@@ -293,6 +293,15 @@ function handleKeydown(e: KeyboardEvent) {
       review.toggleInboxPeek(false)
       return
     }
+    if (
+      review.screen === 'review' &&
+      review.activeView === 'step' &&
+      !isEditableElement(e.target) &&
+      diffViewerRef.value?.handleEscape()
+    ) {
+      e.preventDefault()
+      return
+    }
     if (review.screen === 'review' && review.zenMode && !isEditableElement(e.target)) {
       e.preventDefault()
       review.toggleZenMode(false)
@@ -312,6 +321,11 @@ function handleKeydown(e: KeyboardEvent) {
   }
 
   if (showShortcutsModal.value) return
+
+  if (review.activeView === 'step' && diffViewerRef.value?.handleKeydown(e)) {
+    cancelSmoothScroll()
+    return
+  }
 
   const scrollDir = getScrollDirection(e.key)
   if (scrollDir !== 0) {
