@@ -218,6 +218,42 @@ import {
     expect(vueHit).not.toBeNull()
     expect(vueHit?.declaration.kind).toBe('component')
     expect(vueHit?.declaration.path).toBe('src/components/WebhookEndpointCard.vue')
+    expect(vueHit?.declaration.headTotalLines).toBeGreaterThan(20)
+  })
+
+  it('includes <template> blocks in Vue component declarations regardless of block order', () => {
+    const templateFirstFile = {
+      path: 'src/components/StatusBadge.vue',
+      status: 'added' as const,
+      additions: 8,
+      deletions: 0,
+      patch: '',
+      baseContent: '',
+      headContent: [
+        '<template>',
+        '  <span class="badge">{{ label }}</span>',
+        '</template>',
+        '',
+        '<script setup lang="ts">',
+        'defineProps<{ label: string }>()',
+        '</script>',
+        '',
+        '<style scoped>',
+        '.badge { color: green; }',
+        '</style>',
+      ].join('\n'),
+      language: 'vue',
+    }
+    const index = buildPRSymbolIndex([templateFirstFile])
+    const decl = index.get('StatusBadge')?.[0]
+    expect(decl).toBeDefined()
+    expect(decl?.kind).toBe('component')
+    expect(decl?.line).toBe(1)
+    expect(decl?.headTotalLines).toBe(7)
+    expect(decl?.headSnippet).toContain('<template>')
+    expect(decl?.headSnippet).toContain('<script setup lang="ts">')
+    expect(decl?.headSnippet).toContain('</script>')
+    expect(decl?.headSnippet).not.toContain('<style scoped>')
   })
 
   it('flags long declarations as modified when edits happen past DEFAULT_SNIPPET_LINES', () => {
