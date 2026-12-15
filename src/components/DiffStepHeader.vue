@@ -169,7 +169,7 @@ onBeforeUnmount(() => {
         <div
           class="stroll-card flex flex-nowrap items-center justify-between gap-3 rounded-xl border border-border bg-canvas-subtle/95 px-3.5 py-1.5 shadow-sm"
         >
-        <div class="group/path flex min-w-0 flex-1 items-center gap-2">
+        <div class="group/path flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
           <span
             v-if="isGeneratedStep"
             class="shrink-0 rounded-md border border-border bg-canvas-elevated px-1.5 py-0.5 font-mono text-[10px] font-semibold text-ink-muted"
