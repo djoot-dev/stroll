@@ -21,6 +21,7 @@ import TopBar from '@/components/TopBar.vue'
 import TourSidebar from '@/components/TourSidebar.vue'
 import UpdateIndicator from '@/components/UpdateIndicator.vue'
 import { isModKey } from '@/services/shortcuts'
+import { createSmoothScroller, type ScrollAxisTarget } from '@/services/smoothScroll'
 import { runAppStartup } from '@/services/startup'
 import { useAuthStore } from '@/stores/auth'
 import { useReviewStore } from '@/stores/review'
@@ -40,6 +41,7 @@ const SCROLL_HOLD_DELAY_MS = 160
 const SCROLL_SMOOTHING = 10
 const stepTransitionName = ref<'step-next' | 'step-prev'>('step-next')
 const previewScrollRef = ref<HTMLElement | null>(null)
+const diffViewerRef = ref<{ getHorizontalScrollTargets: () => ScrollAxisTarget[] } | null>(null)
 const showCommandPalette = ref(false)
 const showShortcutsModal = ref(false)
 
@@ -48,7 +50,15 @@ let targetScrollTop: number | null = null
 let scrollRafId: number | null = null
 let lastScrollFrameTime = 0
 let heldScrollDirection: -1 | 0 | 1 = 0
+let heldScrollAxis: 'x' | 'y' = 'y'
 let holdStartTime = 0
+
+const horizontalScroller = createSmoothScroller({
+  tapPx: SCROLL_TAP_PX,
+  holdSpeedPx: SCROLL_HOLD_SPEED_PX,
+  holdDelayMs: SCROLL_HOLD_DELAY_MS,
+  smoothing: SCROLL_SMOOTHING,
+})
 
 function getScrollDirection(key: string): -1 | 0 | 1 {
   if (key === 'j' || key === 'J' || key === 'ArrowDown') return 1
@@ -64,6 +74,7 @@ function cancelSmoothScroll() {
   currentScrollTop = null
   targetScrollTop = null
   heldScrollDirection = 0
+  horizontalScroller.cancel()
 }
 
 function stepSmoothScroll(now: number) {
@@ -306,9 +317,18 @@ function handleKeydown(e: KeyboardEvent) {
   if (scrollDir !== 0) {
     e.preventDefault()
     if (!e.repeat) {
-      heldScrollDirection = scrollDir
-      holdStartTime = performance.now()
-      scrollPreviewBy(scrollDir * SCROLL_TAP_PX)
+      if (e.shiftKey) {
+        heldScrollDirection = 0
+        heldScrollAxis = 'x'
+        const targets = diffViewerRef.value?.getHorizontalScrollTargets() ?? []
+        horizontalScroller.startHold(scrollDir, targets)
+      } else {
+        horizontalScroller.stopHold()
+        heldScrollAxis = 'y'
+        heldScrollDirection = scrollDir
+        holdStartTime = performance.now()
+        scrollPreviewBy(scrollDir * SCROLL_TAP_PX)
+      }
     }
     return
   }
@@ -361,14 +381,24 @@ function handleKeydown(e: KeyboardEvent) {
 }
 
 function handleKeyup(e: KeyboardEvent) {
+  if (e.key === 'Shift') {
+    if (heldScrollAxis === 'x') {
+      horizontalScroller.stopHold()
+    }
+    return
+  }
   const scrollDir = getScrollDirection(e.key)
-  if (scrollDir !== 0 && scrollDir === heldScrollDirection) {
-    heldScrollDirection = 0
+  if (scrollDir !== 0) {
+    horizontalScroller.stopHold(scrollDir)
+    if (scrollDir === heldScrollDirection) {
+      heldScrollDirection = 0
+    }
   }
 }
 
 function handleWindowBlur() {
   heldScrollDirection = 0
+  horizontalScroller.stopHold()
 }
 
 const FOCUS_PULSE_THROTTLE_MS = 5_000
@@ -578,7 +608,11 @@ onBeforeUnmount(() => {
 
           <template v-else-if="review.currentStep">
             <Transition :name="stepTransitionName" mode="out-in">
-              <DiffViewer :key="review.currentStep.file.path" :step="review.currentStep" />
+              <DiffViewer
+                ref="diffViewerRef"
+                :key="review.currentStep.file.path"
+                :step="review.currentStep"
+              />
             </Transition>
 
             <!-- Bottom Step Pager -->
