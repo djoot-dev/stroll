@@ -167,6 +167,16 @@ const actionItems = computed<PaletteItem[]>(() => {
     run: () => settings.openSettings(),
   })
 
+  actions.push({
+    id: 'action:open-onboarding',
+    kind: 'action',
+    title: 'Action: Open Welcome & Setup Guide',
+    subtitle: 'Revisit theme, reading order, GitHub auth, and local checkouts',
+    run: () => {
+      review.screen = 'onboarding'
+    },
+  })
+
   return actions
 })
 

@@ -713,6 +713,27 @@ async function handleResetDefaults() {
                 <div class="rounded-xl border border-border-muted bg-canvas-inset/60 p-4">
                   <div class="flex items-center justify-between gap-3">
                     <div>
+                      <p class="text-xs font-medium text-ink-secondary">Welcome &amp; Setup Guide</p>
+                      <p class="mt-0.5 text-[11px] text-ink-faint">
+                        Revisit the first-run walkthrough for reading order, GitHub auth, and local checkouts.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      class="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-border bg-canvas-subtle px-3 py-1.5 text-xs font-medium text-ink-secondary hover:bg-canvas-elevated hover:text-ink"
+                      @click="
+                        settings.closeSettings();
+                        review.screen = 'onboarding'
+                      "
+                    >
+                      <span>Open Guide</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div class="rounded-xl border border-border-muted bg-canvas-inset/60 p-4">
+                  <div class="flex items-center justify-between gap-3">
+                    <div>
                       <p class="text-xs font-medium text-ink-secondary">Reset Preferences</p>
                       <p class="mt-0.5 text-[11px] text-ink-faint">
                         Restore all tour, diff, and general settings to defaults. Your GitHub PAT is kept.
