@@ -33,10 +33,10 @@ const displayStatus = computed(() =>
   <div class="relative flex h-screen flex-col items-center justify-center overflow-hidden bg-canvas px-6 text-center">
     <!-- Soft organic sage & terracotta ambient halo echoing the Stroll logo -->
     <div
-      class="pointer-events-none absolute h-80 w-80 rounded-full bg-sage-soft/80 blur-3xl"
+      class="splash-glow-primary pointer-events-none absolute h-80 w-80 rounded-full bg-sage-soft/80 blur-3xl"
     />
     <div
-      class="pointer-events-none absolute translate-x-12 translate-y-8 h-48 w-48 rounded-full bg-terra-soft blur-3xl"
+      class="splash-glow-accent pointer-events-none absolute translate-x-12 translate-y-8 h-48 w-48 rounded-full bg-terra-soft blur-3xl"
     />
 
     <div class="animate-pop-in relative flex flex-col items-center gap-5">
@@ -127,3 +127,35 @@ const displayStatus = computed(() =>
     </div>
   </div>
 </template>
+
+<style scoped>
+/*
+ * In dark mode, pale sage-soft + blur-3xl produces a washed-out, banded gray-green
+ * fog on #0f1915. Use smooth multi-stop radial gradients in deep pine and warm
+ * terracotta instead, while preserving the light-theme halo as-is.
+ */
+:global(html.dark) .splash-glow-primary {
+  width: 26rem;
+  height: 26rem;
+  background: radial-gradient(
+    circle,
+    rgba(45, 122, 91, 0.22) 0%,
+    rgba(36, 94, 72, 0.1) 38%,
+    rgba(36, 94, 72, 0.03) 60%,
+    transparent 74%
+  );
+  filter: none;
+}
+
+:global(html.dark) .splash-glow-accent {
+  width: 16rem;
+  height: 16rem;
+  background: radial-gradient(
+    circle,
+    rgba(222, 123, 71, 0.13) 0%,
+    rgba(222, 123, 71, 0.05) 42%,
+    transparent 72%
+  );
+  filter: none;
+}
+</style>
