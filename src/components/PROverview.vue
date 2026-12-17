@@ -926,7 +926,7 @@ async function handleRerequestReviewer(reviewer: ReviewerSummary) {
       class="flex items-center gap-2 rounded-xl border border-crimson-border bg-crimson-soft px-4 py-2.5 text-xs text-crimson-text"
     >
       <AlertCircle class="h-4 w-4 shrink-0" />
-      <span>{{ review.refreshError }}</span>
+      <span class="min-w-0 flex-1 break-words">{{ review.refreshError }}</span>
     </div>
 
     <!-- Header & Status Strip -->
@@ -1009,7 +1009,7 @@ async function handleRerequestReviewer(reviewer: ReviewerSummary) {
             </p>
           </form>
           <div v-else class="group flex items-start gap-2">
-            <h1 class="text-xl font-bold tracking-tight text-ink">
+            <h1 class="min-w-0 flex-1 break-words text-xl font-bold tracking-tight text-ink">
               {{ pr.title }}
             </h1>
             <button
@@ -1024,28 +1024,29 @@ async function handleRerequestReviewer(reviewer: ReviewerSummary) {
           </div>
 
           <!-- Author, Timestamps, Branch Pill & Diff Stats -->
-          <div class="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-ink-muted">
-            <span class="inline-flex items-center gap-1.5 font-medium text-ink-secondary">
+          <div class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-ink-muted">
+            <span class="inline-flex max-w-full min-w-0 items-center gap-1.5 font-medium text-ink-secondary">
               <img
                 v-if="pr.author.avatarUrl"
                 :src="pr.author.avatarUrl"
                 :alt="pr.author.login"
-                class="h-4 w-4 rounded-full border border-border object-cover"
+                class="h-4 w-4 shrink-0 rounded-full border border-border object-cover"
               />
-              @{{ pr.author.login }}
+              <span class="truncate">@{{ pr.author.login }}</span>
             </span>
 
-            <span v-if="pr.createdAt">opened {{ formatRelativeTime(pr.createdAt) }}</span>
+            <span v-if="pr.createdAt" class="whitespace-nowrap">opened {{ formatRelativeTime(pr.createdAt) }}</span>
             <span v-if="pr.updatedAt" class="text-ink-faint">·</span>
-            <span v-if="pr.updatedAt">updated {{ formatRelativeTime(pr.updatedAt) }}</span>
+            <span v-if="pr.updatedAt" class="whitespace-nowrap">updated {{ formatRelativeTime(pr.updatedAt) }}</span>
 
             <span
-              class="inline-flex items-center gap-1 rounded-md border border-border bg-canvas px-2 py-0.5 font-mono text-[11px] text-ink-secondary"
+              class="inline-flex max-w-full min-w-0 items-center gap-1 rounded-md border border-border bg-canvas px-2 py-0.5 font-mono text-[11px] text-ink-secondary"
+              :title="`${pr.headRefName} → ${pr.baseRefName}`"
             >
-              <GitBranch class="h-3 w-3 text-ink-faint" />
-              <span>{{ pr.headRefName }}</span>
-              <span class="text-ink-faint">→</span>
-              <span>{{ pr.baseRefName }}</span>
+              <GitBranch class="h-3 w-3 shrink-0 text-ink-faint" />
+              <span class="min-w-0 truncate">{{ pr.headRefName }}</span>
+              <span class="shrink-0 text-ink-faint">→</span>
+              <span class="min-w-0 truncate">{{ pr.baseRefName }}</span>
             </span>
 
             <span class="font-mono text-[11px]">
@@ -1065,18 +1066,18 @@ async function handleRerequestReviewer(reviewer: ReviewerSummary) {
             <span
               v-for="label in pr.labels"
               :key="label.name"
-              class="inline-flex items-center gap-1.5 rounded-full border border-border bg-canvas px-2.5 py-0.5 text-[11px] font-medium text-ink-secondary"
+              class="inline-flex max-w-full items-center gap-1.5 rounded-full border border-border bg-canvas px-2.5 py-0.5 text-[11px] font-medium text-ink-secondary"
               :style="labelBadgeStyle(label.color)"
             >
               <span
-                class="h-2 w-2 rounded-full"
+                class="h-2 w-2 shrink-0 rounded-full"
                 :style="labelDotStyle(label.color)"
               />
-              <span>{{ label.name }}</span>
+              <span class="min-w-0 truncate">{{ label.name }}</span>
               <button
                 type="button"
                 title="Remove label"
-                class="ml-0.5 rounded-full p-0.5 text-ink-faint transition-colors hover:bg-canvas-elevated hover:text-ink"
+                class="ml-0.5 shrink-0 rounded-full p-0.5 text-ink-faint transition-colors hover:bg-canvas-elevated hover:text-ink"
                 @click="handleRemoveLabel(label.name)"
               >
                 <X class="h-2.5 w-2.5" />
@@ -1304,7 +1305,8 @@ async function handleRerequestReviewer(reviewer: ReviewerSummary) {
         </div>
         <span
           v-if="review.prStack.baseIsNotDefault"
-          class="text-[11px] text-ink-faint"
+          class="max-w-full min-w-0 truncate text-[11px] text-ink-faint"
+          :title="`Diff targets ${pr.baseRefName}`"
         >
           Diff targets <code class="font-mono text-ink-secondary">{{ pr.baseRefName }}</code>
         </span>
@@ -1328,7 +1330,7 @@ async function handleRerequestReviewer(reviewer: ReviewerSummary) {
         </div>
       </div>
       <div v-else class="flex flex-wrap items-center gap-1.5 text-xs">
-        <span class="rounded-lg border border-border bg-canvas-inset px-2 py-1 font-mono text-[11px] text-ink-muted">
+        <span class="max-w-full truncate rounded-lg border border-border bg-canvas-inset px-2 py-1 font-mono text-[11px] text-ink-muted" :title="review.prStack.rootBaseRef">
           {{ review.prStack.rootBaseRef }}
         </span>
         <template v-for="node in review.prStack.flatChain" :key="node.number">
@@ -1538,10 +1540,10 @@ async function handleRerequestReviewer(reviewer: ReviewerSummary) {
 
       <!-- Reviewers & Activity Card -->
       <section class="stroll-card overflow-hidden rounded-2xl border border-border bg-canvas-subtle">
-        <div class="flex items-center justify-between border-b border-border-muted px-5 py-3.5">
-          <div class="flex items-center gap-2">
-            <Users class="h-4 w-4 text-ink-muted" />
-            <div>
+        <div class="flex flex-wrap items-center justify-between gap-3 border-b border-border-muted px-5 py-3.5">
+          <div class="flex min-w-0 items-center gap-2">
+            <Users class="h-4 w-4 shrink-0 text-ink-muted" />
+            <div class="min-w-0">
               <h2 class="text-xs font-semibold uppercase tracking-wider text-ink-muted">
                 Reviewers
               </h2>
@@ -1561,7 +1563,7 @@ async function handleRerequestReviewer(reviewer: ReviewerSummary) {
           <button
             v-else
             type="button"
-            class="inline-flex items-center gap-1 rounded-lg border border-border bg-canvas px-2 py-1 text-[11px] text-ink-secondary transition-colors hover:border-terra-border hover:text-terra-text"
+            class="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-border bg-canvas px-2 py-1 text-[11px] text-ink-secondary transition-colors hover:border-terra-border hover:text-terra-text"
             @click="isAddingReviewer = true"
           >
             <Plus class="h-3 w-3" />
@@ -1597,17 +1599,17 @@ async function handleRerequestReviewer(reviewer: ReviewerSummary) {
               <span class="truncate font-medium text-ink">{{ reviewer.displayName }}</span>
             </div>
 
-            <div class="flex items-center gap-1.5">
+            <div class="flex shrink-0 items-center gap-1.5">
               <span
                 v-if="reviewer.isPending"
-                class="inline-flex shrink-0 items-center gap-1 rounded-full border border-border bg-canvas-elevated px-2 py-0.5 text-[10.5px] font-medium text-ink-muted"
+                class="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-border bg-canvas-elevated px-2 py-0.5 text-[10.5px] font-medium text-ink-muted"
               >
                 <Loader2 class="h-3 w-3 animate-spin" />
                 <span>Requesting…</span>
               </span>
               <template v-else>
                 <span
-                  class="shrink-0 rounded-full border px-2 py-0.5 text-[10.5px] font-medium"
+                  class="shrink-0 whitespace-nowrap rounded-full border px-2 py-0.5 text-[10.5px] font-medium"
                   :class="reviewStatusMeta(reviewer.status).class"
                 >
                   {{ reviewStatusMeta(reviewer.status).label }}
@@ -1830,7 +1832,7 @@ async function handleRerequestReviewer(reviewer: ReviewerSummary) {
               >
                 <ChevronRight class="h-3.5 w-3.5" />
               </button>
-              <span class="shrink-0 font-semibold text-ink-secondary">@{{ item.author.login }}</span>
+              <span class="max-w-36 shrink-0 truncate font-semibold text-ink-secondary">@{{ item.author.login }}</span>
               <template v-if="item.threadPath">
                 <span
                   v-if="item.threadOrphaned"
@@ -2113,15 +2115,15 @@ async function handleRerequestReviewer(reviewer: ReviewerSummary) {
                   :key="reply.id"
                   class="space-y-1 text-xs"
                 >
-                  <div class="flex items-center gap-2">
+                  <div class="flex min-w-0 items-center gap-2">
                     <img
                       v-if="reply.author.avatarUrl"
                       :src="reply.author.avatarUrl"
                       :alt="reply.author.login"
-                      class="h-4 w-4 rounded-full border border-border object-cover"
+                      class="h-4 w-4 shrink-0 rounded-full border border-border object-cover"
                     />
-                    <span class="font-semibold text-ink">@{{ reply.author.login }}</span>
-                    <span class="text-[10.5px] text-ink-faint">
+                    <span class="min-w-0 truncate font-semibold text-ink">@{{ reply.author.login }}</span>
+                    <span class="shrink-0 whitespace-nowrap text-[10.5px] text-ink-faint">
                       {{ formatRelativeTime(reply.createdAt) }}
                     </span>
                   </div>

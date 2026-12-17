@@ -244,11 +244,11 @@ function isItemLoading(owner: string, repo: string, number: number): boolean {
                 :aria-busy="isItemLoading(item.owner, item.repo, item.number)"
                 @click="review.loadPRByRepo(item.owner, item.repo, item.number)"
               >
-                <div class="min-w-0">
+                <div class="min-w-0 flex-1">
                   <div class="truncate text-xs font-medium text-ink">
                     {{ item.title }}
                   </div>
-                  <div class="mt-0.5 font-mono text-[11px] text-ink-muted">
+                  <div class="mt-0.5 truncate font-mono text-[11px] text-ink-muted">
                     {{ item.owner }}/{{ item.repo }}#{{ item.number }} · @{{ item.author.login }}
                   </div>
                 </div>
@@ -292,7 +292,7 @@ function isItemLoading(owner: string, repo: string, number: number): boolean {
             <Loader2 class="h-5 w-5 animate-spin" />
           </div>
           <h3 class="mt-3.5 text-sm font-semibold text-ink">Opening Pull Request…</h3>
-          <p v-if="review.loadingPRKey" class="mt-1 font-mono text-xs text-terra-text">
+          <p v-if="review.loadingPRKey" class="mt-1 max-w-full truncate font-mono text-xs text-terra-text">
             {{ review.loadingPRKey }}
           </p>
           <p class="mt-1 text-xs text-ink-muted">

@@ -194,7 +194,7 @@ onBeforeUnmount(() => {
               v-if="splitFilePath.dir"
               class="min-w-0 truncate font-normal text-ink-muted"
             >{{ splitFilePath.dir }}</span>
-            <span class="shrink-0 font-semibold text-ink">{{ splitFilePath.name }}</span>
+            <span class="min-w-0 shrink-[0.01] truncate font-semibold text-ink">{{ splitFilePath.name }}</span>
           </span>
           <button
             type="button"
@@ -259,7 +259,7 @@ onBeforeUnmount(() => {
                 ? 'Mark as unreviewed (M)'
                 : 'Mark as reviewed (M)'
             "
-            class="inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] font-medium transition-all active:scale-[0.97]"
+            class="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border px-2 py-0.5 text-[11px] font-medium transition-all active:scale-[0.97]"
             :class="
               review.isStepReviewed(step.file.path)
                 ? 'border-pine-border bg-pine-soft text-pine-text'
@@ -314,7 +314,7 @@ onBeforeUnmount(() => {
             v-if="splitFilePath.dir"
             class="min-w-0 truncate font-normal text-ink-muted"
           >{{ splitFilePath.dir }}</span>
-          <span class="shrink-0 font-semibold text-ink">{{ splitFilePath.name }}</span>
+          <span class="min-w-0 shrink-[0.01] truncate font-semibold text-ink">{{ splitFilePath.name }}</span>
         </h1>
         <div
           class="flex shrink-0 items-center gap-1 transition-opacity duration-150"
@@ -359,7 +359,7 @@ onBeforeUnmount(() => {
             ? 'Mark as unreviewed (M)'
             : 'Mark as reviewed (M)'
         "
-        class="inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-all active:scale-[0.97]"
+        class="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 py-1 text-xs font-medium transition-all active:scale-[0.97]"
         :class="
           review.isStepReviewed(step.file.path)
             ? 'border-pine-border bg-pine-soft text-pine-text'
@@ -382,12 +382,12 @@ onBeforeUnmount(() => {
     >
       <div
         v-if="step.file.status === 'renamed' && step.file.previousPath"
-        class="flex flex-wrap items-center gap-1.5 font-mono text-[11px] text-ochre-text"
+        class="flex min-w-0 flex-wrap items-center gap-1.5 font-mono text-[11px] text-ochre-text"
       >
-        <span class="font-sans text-ink-muted">Renamed from</span>
-        <span class="rounded bg-ochre-soft px-1.5 py-0.5">{{ step.file.previousPath }}</span>
+        <span class="shrink-0 font-sans text-ink-muted">Renamed from</span>
+        <span class="min-w-0 break-all rounded bg-ochre-soft px-1.5 py-0.5">{{ step.file.previousPath }}</span>
         <ArrowRight class="h-3 w-3 shrink-0 text-ink-faint" />
-        <span class="rounded bg-canvas-elevated px-1.5 py-0.5 text-ink">{{ step.file.path }}</span>
+        <span class="min-w-0 break-all rounded bg-canvas-elevated px-1.5 py-0.5 text-ink">{{ step.file.path }}</span>
       </div>
 
       <p v-if="step.reason" class="text-xs text-ink-muted">

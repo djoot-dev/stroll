@@ -502,11 +502,11 @@ function handleThreadStepperSummaryClick() {
                   closeMenu()
                 "
               >
-                <span class="flex items-center gap-2.5">
+                <span class="flex min-w-0 items-center gap-2.5">
                   <ArrowDownUp class="h-3.5 w-3.5 shrink-0 text-terra" />
-                  <span>Reading order</span>
+                  <span class="truncate">Reading order</span>
                 </span>
-                <span class="font-mono text-[10px] text-ink-muted">
+                <span class="shrink-0 font-mono text-[10px] text-ink-muted">
                   {{ review.tourDirection === 'bottom-up' ? 'Bottom-Up' : 'Top-Down' }}
                 </span>
               </button>
@@ -536,9 +536,9 @@ function handleThreadStepperSummaryClick() {
                 closeMenu()
               "
             >
-              <span class="flex items-center gap-2.5">
+              <span class="flex min-w-0 items-center gap-2.5">
                 <KeyRound class="h-3.5 w-3.5 shrink-0" :class="auth.isAuthenticated ? 'text-pine-text' : 'text-ink-muted'" />
-                <span>{{ auth.viewer ? `@${auth.viewer.login}` : 'Connect GitHub' }}</span>
+                <span class="truncate">{{ auth.viewer ? `@${auth.viewer.login}` : 'Connect GitHub' }}</span>
               </span>
             </button>
 
@@ -553,7 +553,7 @@ function handleThreadStepperSummaryClick() {
             >
               <Sun v-if="settings.resolvedTheme === 'dark'" class="h-3.5 w-3.5 shrink-0 text-terra" />
               <Moon v-else class="h-3.5 w-3.5 shrink-0 text-pine" />
-              <span>{{ settings.resolvedTheme === 'dark' ? 'Switch to Warm Light' : 'Switch to Deep Pine Dark' }}</span>
+              <span class="truncate">{{ settings.resolvedTheme === 'dark' ? 'Switch to Warm Light' : 'Switch to Deep Pine Dark' }}</span>
             </button>
 
             <button

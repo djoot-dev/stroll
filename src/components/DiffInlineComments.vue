@@ -66,15 +66,15 @@ const emit = defineEmits<{
       class="animate-pop-in mx-3 rounded-xl border border-ochre-border bg-ochre-soft p-3 font-sans transition-shadow"
       :class="flashDraftId === draft.id ? 'ring-2 ring-ochre-text' : ''"
     >
-      <div class="flex items-center justify-between text-[11px]">
-        <span class="font-semibold text-ochre-text">
+      <div class="flex items-center justify-between gap-2 text-[11px]">
+        <span class="min-w-0 truncate font-semibold text-ochre-text">
           Pending Draft ({{
             draft.startLine && draft.startLine !== draft.line
               ? `Lines ${draft.startLine}–${draft.line}`
               : `Line ${draft.line}`
           }} · {{ draft.side === 'LEFT' ? 'Base' : 'Head' }})
         </span>
-        <div class="flex items-center gap-3">
+        <div class="flex shrink-0 items-center gap-3 whitespace-nowrap">
           <button
             class="inline-flex items-center gap-1 text-ink-muted hover:text-ink"
             title="Edit draft"

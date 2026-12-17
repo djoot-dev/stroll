@@ -75,7 +75,7 @@ onBeforeUnmount(() => {
   <footer
     class="flex h-7 shrink-0 items-center justify-between gap-4 overflow-hidden border-t border-border bg-canvas-subtle px-4 text-[11px] text-ink-muted"
   >
-    <div class="flex items-center gap-4 overflow-x-auto whitespace-nowrap">
+    <div class="flex min-w-0 flex-1 items-center gap-4 overflow-x-auto whitespace-nowrap no-scrollbar">
       <span
         v-for="hint in hints"
         :key="hint.id"

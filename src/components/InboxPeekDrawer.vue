@@ -159,7 +159,7 @@ function handleConnectGitHub() {
 
           <button
             type="button"
-            class="inline-flex items-center gap-1 rounded-lg border border-border bg-canvas px-2 py-1 text-[11px] font-medium text-ink-secondary transition-colors hover:bg-canvas-elevated hover:text-ink"
+            class="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-border bg-canvas px-2 py-1 text-[11px] font-medium text-ink-secondary transition-colors hover:bg-canvas-elevated hover:text-ink"
             title="Open full PR Inbox view"
             @click="handleOpenFullInbox"
           >
@@ -221,7 +221,7 @@ function handleConnectGitHub() {
 
           <button
             type="button"
-            class="inline-flex items-center gap-1 rounded-md border border-border bg-canvas px-2 py-1 text-[11px] font-medium text-ink-secondary transition-colors hover:border-terra-border hover:text-ink"
+            class="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-border bg-canvas px-2 py-1 text-[11px] font-medium text-ink-secondary transition-colors hover:border-terra-border hover:text-ink"
             @click="handleOpenLoader"
           >
             <Plus class="h-3 w-3" />
@@ -345,16 +345,16 @@ function handleConnectGitHub() {
             </span>
           </div>
 
-          <div class="mt-1.5 line-clamp-2 text-xs font-semibold text-ink">
+          <div class="mt-1.5 line-clamp-2 break-words text-xs font-semibold text-ink">
             {{ pr.title }}
           </div>
 
           <div class="mt-1.5 flex items-center gap-2 text-[11px] text-ink-muted">
-            <span>@{{ pr.author.login }}</span>
-            <span>·</span>
-            <span>{{ pr.changedFiles }} files</span>
-            <span class="font-mono text-pine-text">+{{ pr.additions }}</span>
-            <span class="font-mono text-crimson-text">-{{ pr.deletions }}</span>
+            <span class="min-w-0 truncate">@{{ pr.author.login }}</span>
+            <span class="shrink-0">·</span>
+            <span class="shrink-0 whitespace-nowrap">{{ pr.changedFiles }} files</span>
+            <span class="shrink-0 font-mono text-pine-text">+{{ pr.additions }}</span>
+            <span class="shrink-0 font-mono text-crimson-text">-{{ pr.deletions }}</span>
           </div>
 
           <!-- Local progress pills (unsent drafts, reviewed files, resume position) -->

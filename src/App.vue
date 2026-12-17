@@ -562,13 +562,13 @@ onBeforeUnmount(() => {
         v-if="review.prHasRemoteUpdates && review.activeView !== 'overview' && !review.zenMode"
         class="flex items-center justify-between gap-3 border-b border-terra-border bg-terra-soft px-4 py-1.5 text-xs text-terra-text"
       >
-        <span class="font-medium">
+        <span class="min-w-0 flex-1 truncate font-medium">
           {{ review.remoteUpdateSummary ?? 'This Pull Request has new updates on GitHub.' }}
         </span>
-        <div class="flex items-center gap-2">
+        <div class="flex shrink-0 items-center gap-2">
           <button
             type="button"
-            class="inline-flex items-center gap-1 rounded-lg bg-terra px-2.5 py-0.5 text-[11px] font-semibold text-white transition-colors hover:bg-terra-hover disabled:opacity-50"
+            class="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-terra px-2.5 py-0.5 text-[11px] font-semibold text-white transition-colors hover:bg-terra-hover disabled:opacity-50"
             :disabled="review.isRefreshingPR"
             :aria-busy="review.isRefreshingPR"
             @click="review.refreshCurrentPR()"
@@ -592,7 +592,7 @@ onBeforeUnmount(() => {
         v-if="review.commitFilter !== 'all' && !review.sidebarOpen && !review.zenMode"
         class="flex items-center justify-between gap-3 border-b border-ochre-border bg-ochre-soft px-4 py-1 text-xs text-ochre-text"
       >
-        <span class="font-medium">
+        <span class="min-w-0 flex-1 truncate font-medium">
           Tour is filtered to
           <code class="rounded bg-canvas px-1 py-0.5 font-mono text-[11px]">
             {{
@@ -606,7 +606,7 @@ onBeforeUnmount(() => {
         </span>
         <button
           type="button"
-          class="rounded-md border border-ochre-border bg-canvas px-2 py-0.5 text-[11px] font-medium text-ochre-text hover:bg-canvas-elevated"
+          class="shrink-0 whitespace-nowrap rounded-md border border-ochre-border bg-canvas px-2 py-0.5 text-[11px] font-medium text-ochre-text hover:bg-canvas-elevated"
           @click="review.setCommitFilter('all')"
         >
           Show all commits
