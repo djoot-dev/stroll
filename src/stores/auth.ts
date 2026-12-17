@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
-import { fetchViewerAndRequestedPRs } from '@/services/github'
+import { clearSignedAssetUrlCache, fetchViewerAndRequestedPRs } from '@/services/github'
 import { diffNewPRs } from '@/services/inbox'
 import { getGhAuthToken, isTauriRuntime, sendDesktopNotification } from '@/services/native'
 import {
@@ -240,6 +240,7 @@ export const useAuthStore = defineStore('auth', () => {
     error.value = null
     isOffline.value = isBrowserOffline()
     knownReviewRequestedIds = null
+    clearSignedAssetUrlCache()
     await saveGitHubPat('')
   }
 

@@ -18,7 +18,9 @@
         { "url": "https://raw.githubusercontent.com/**" },
         { "url": "https://user-images.githubusercontent.com/**" },
         { "url": "https://private-user-images.githubusercontent.com/**" },
-        { "url": "https://camo.githubusercontent.com/**" }
+        { "url": "https://objects.githubusercontent.com/**" },
+        { "url": "https://camo.githubusercontent.com/**" },
+        { "url": "https://*.s3.amazonaws.com/**" }
       ]
     },
     {

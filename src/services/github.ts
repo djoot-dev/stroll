@@ -1,3 +1,4 @@
+export * from './github/assets'
 export * from './github/client'
 export * from './github/pr'
 export * from './github/comments'
