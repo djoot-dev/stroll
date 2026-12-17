@@ -28,6 +28,9 @@ pub fn run() {
             commands::pr_cache::load_pr_cache,
             commands::pr_cache::list_pr_cache_keys,
             commands::pr_cache::clear_pr_cache,
+            commands::pr_create::git_inspect_pr_branch,
+            commands::pr_create::git_stage_and_commit,
+            commands::pr_create::git_push_branch,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Stroll Tauri application");

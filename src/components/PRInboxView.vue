@@ -459,6 +459,16 @@ onBeforeUnmount(() => {
           </button>
 
           <button
+            type="button"
+            class="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-terra-border bg-terra-soft/70 px-3 py-1.5 text-xs font-medium text-terra-text transition-colors hover:bg-terra-soft"
+            title="Open a new Pull Request from a local branch"
+            @click="review.openCreatePRModal()"
+          >
+            <GitPullRequest class="h-3.5 w-3.5" />
+            <span>New PR</span>
+          </button>
+
+          <button
             class="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-border bg-canvas px-3 py-1.5 text-xs text-ink-secondary transition-colors hover:bg-canvas-elevated"
             title="Link local repository checkouts for AST & git blame"
             @click="settings.openSettings('repositories')"

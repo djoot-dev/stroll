@@ -5,6 +5,7 @@ pub mod gh;
 pub mod git;
 pub mod keychain;
 pub mod pr_cache;
+pub mod pr_create;
 
 use serde::Serialize;
 

@@ -194,7 +194,19 @@ export const useReviewStore = defineStore('review', () => {
   const hiddenPaths = ref<Set<string>>(new Set())
   const customOrderPaths = ref<string[]>([])
   const showLoaderModal = ref(false)
+  const showCreatePRModal = ref(false)
+  const createPRRepoKey = ref<string | null>(null)
   const showFinishModal = ref(false)
+
+  function openCreatePRModal(repoKey?: string | null) {
+    createPRRepoKey.value = repoKey ?? null
+    showCreatePRModal.value = true
+  }
+
+  function closeCreatePRModal() {
+    showCreatePRModal.value = false
+    createPRRepoKey.value = null
+  }
   const tourCompleteBannerVisible = ref(false)
   const tourCompletionSequence = ref(0)
   /** PR commits that touched each file path, loaded lazily per tour step. */
@@ -2582,6 +2594,10 @@ export const useReviewStore = defineStore('review', () => {
     hiddenPaths,
     customOrderPaths,
     showLoaderModal,
+    showCreatePRModal,
+    createPRRepoKey,
+    openCreatePRModal,
+    closeCreatePRModal,
     showFinishModal,
     prKey,
     movedCodeIndex,

@@ -23,7 +23,9 @@ bun run lint                                       # Run ESLint across the repos
 bun run test                                       # Run Vitest unit tests
 bun run build                                      # Type-check (vue-tsc) + Vite production build
 bun run tauri dev                                  # Launch Tauri v2 desktop app
-cargo check --manifest-path src-tauri/Cargo.toml   # Verify Rust backend compiles
+cargo check --manifest-path src-tauri/Cargo.toml                      # Verify Rust backend compiles
+cargo test --manifest-path src-tauri/Cargo.toml                       # Run Rust unit tests
+cargo clippy --manifest-path src-tauri/Cargo.toml -- -D warnings      # Lint Rust backend with Clippy
 ```
 
 ## Architecture & Boundaries
@@ -41,7 +43,7 @@ cargo check --manifest-path src-tauri/Cargo.toml   # Verify Rust backend compile
 
 ## Verification & Visual Checks
 
-- **Lint, Unit Tests & Build:** Always run `bun run lint`, `bun run test`, and `bun run build` as part of final verification after code changes (and `cargo check --manifest-path src-tauri/Cargo.toml` when touching `src-tauri/`).
+- **Lint, Unit Tests & Build:** Always run `bun run lint`, `bun run test`, and `bun run build` as part of final verification after code changes. Whenever Rust files under `src-tauri/` are changed, also run `cargo test --manifest-path src-tauri/Cargo.toml` and `cargo clippy --manifest-path src-tauri/Cargo.toml -- -D warnings` (matching CI; run git-touching tests without relying on global `~/.gitconfig`).
 - **Mandatory Visual Verification for UI/UX Changes:** Any change affecting UI, styling, layout, components, or user-facing behavior (`src/components/`, `src/App.vue`, `src/style.css`, `index.html`, or UI state) **must** be visually verified in a live browser before finishing:
   1. Start your own Vite dev server from the current workspace (`bun run dev`, which defaults to port `1420` with `strictPort: true`; if `1420` is already in use, pass an explicit free port such as `bun run dev -- --port <PORT>`).
   2. Check the exact `Local: http://localhost:<PORT>/` URL printed by the dev server you started and open **that exact port** in the browser (via the browser subagent) — never blindly assume `1420` or verify against a pre-existing server from another session/worktree. Offline demo mode (`src/data/mockPR.ts`) loads automatically without a GitHub PAT, and browser fallbacks handle Tauri APIs.

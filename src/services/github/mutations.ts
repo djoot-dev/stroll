@@ -444,3 +444,153 @@ export async function commitFileContentToBranch(
   const putJson = (await putRes.json()) as { commit?: { sha?: string } }
   return { commitSha: putJson.commit?.sha ?? '' }
 }
+
+export interface CreatePullRequestInput {
+  owner: string
+  repo: string
+  title: string
+  body: string
+  head: string
+  base: string
+  draft?: boolean
+}
+
+export interface CreatedPullRequest {
+  number: number
+  url: string
+  title: string
+  isDraft: boolean
+}
+
+export async function createPullRequest(
+  pat: string,
+  input: CreatePullRequestInput,
+): Promise<CreatedPullRequest> {
+  interface Resp {
+    number: number
+    html_url: string
+    title: string
+    draft?: boolean
+  }
+  const data = await restJsonRequest<Resp>(
+    pat,
+    'POST',
+    `/repos/${encodeURIComponent(input.owner)}/${encodeURIComponent(input.repo)}/pulls`,
+    {
+      title: input.title,
+      body: input.body,
+      head: input.head,
+      base: input.base,
+      draft: Boolean(input.draft),
+    },
+  )
+  return {
+    number: data.number,
+    url: data.html_url,
+    title: data.title,
+    isDraft: Boolean(data.draft),
+  }
+}
+
+/**
+ * Searches assignable users in a repository when no PR number exists yet
+ * (e.g. inside the Create PR modal).
+ */
+export async function fetchRepoReviewerCandidates(
+  pat: string,
+  owner: string,
+  repo: string,
+  query: string,
+  exclude: string[] = [],
+): Promise<ReviewerCandidate[]> {
+  const q = query.trim().replace(/^@/, '')
+  interface Resp {
+    repository: {
+      assignableUsers: { nodes: Array<RawReviewerUser | null> }
+    } | null
+  }
+  const data = await graphql<Resp>(
+    pat,
+    `query RepoReviewerCandidates($owner: String!, $repo: String!, $query: String) {
+      repository(owner: $owner, name: $repo) {
+        assignableUsers(query: $query, first: 20) {
+          nodes { login name avatarUrl }
+        }
+      }
+    }`,
+    { owner, repo, query: q || null },
+  )
+  const assignable = (data.repository?.assignableUsers?.nodes ?? []).filter(
+    (u): u is RawReviewerUser => Boolean(u?.login),
+  )
+  return mergeReviewerCandidates([], assignable, { query: q, exclude })
+}
+
+export interface RepoOpenPRRef {
+  number: number
+  title: string
+  headRefName: string
+  baseRefName: string
+  url: string
+}
+
+export interface RepoCreateContext {
+  defaultBranch: string
+  branches: string[]
+  openPRs: RepoOpenPRRef[]
+}
+
+/**
+ * Fetches repository branches, default branch, and open PRs to power
+ * base-branch selection, duplicate-PR detection, and stack hints.
+ */
+export async function fetchRepoCreateContext(
+  pat: string,
+  owner: string,
+  repo: string,
+): Promise<RepoCreateContext> {
+  interface Resp {
+    repository: {
+      defaultBranchRef?: { name: string } | null
+      refs?: { nodes: Array<{ name: string } | null> } | null
+      pullRequests?: {
+        nodes: Array<{
+          number: number
+          title: string
+          headRefName: string
+          baseRefName: string
+          url: string
+        } | null>
+      } | null
+    } | null
+  }
+  const data = await graphql<Resp>(
+    pat,
+    `query RepoCreateContext($owner: String!, $repo: String!) {
+      repository(owner: $owner, name: $repo) {
+        defaultBranchRef { name }
+        refs(refPrefix: "refs/heads/", first: 50, orderBy: { field: TAG_COMMIT_DATE, direction: DESC }) {
+          nodes { name }
+        }
+        pullRequests(states: [OPEN], first: 50, orderBy: { field: UPDATED_AT, direction: DESC }) {
+          nodes {
+            number
+            title
+            headRefName
+            baseRefName
+            url
+          }
+        }
+      }
+    }`,
+    { owner, repo },
+  )
+  const defaultBranch = data.repository?.defaultBranchRef?.name || 'main'
+  const branches = (data.repository?.refs?.nodes ?? [])
+    .map((n) => n?.name)
+    .filter((n): n is string => Boolean(n))
+  const openPRs = (data.repository?.pullRequests?.nodes ?? []).filter(
+    (p): p is RepoOpenPRRef => Boolean(p?.headRefName),
+  )
+  return { defaultBranch, branches, openPRs }
+}
