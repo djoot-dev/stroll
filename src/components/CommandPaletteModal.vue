@@ -19,7 +19,17 @@ import {
 } from '@lucide/vue'
 import { computed, nextTick, ref, watch } from 'vue'
 import { buildPRSymbolIndex, type PRSymbolIndex } from '@/services/codeContext'
+import {
+  buildLineJumpItems,
+  buildTitleAliases,
+  parseLineJumpQuery,
+  rankPaletteCandidates,
+  type PaletteCandidate,
+  type PaletteItem,
+  type RankedPaletteItem,
+} from '@/services/commandPalette'
 import { formatThreadCollapsedSnippet } from '@/services/conversation'
+import { fuzzyMatch, splitFuzzySegments } from '@/services/fuzzyMatch'
 import { localBranchForPR } from '@/services/localCheckout'
 import { openExternalUrl } from '@/services/native'
 import { useCheckoutStore } from '@/stores/checkout'
@@ -40,25 +50,6 @@ const settings = useSettingsStore()
 const query = ref('')
 const selectedIdx = ref(0)
 const inputRef = ref<HTMLInputElement | null>(null)
-
-interface PaletteItem {
-  id: string
-  kind: 'file' | 'symbol' | 'thread' | 'overview' | 'checkout' | 'action' | 'line'
-  title: string
-  subtitle: string
-  path?: string
-  line?: number
-  run?: () => void
-}
-
-function parseLineJumpQuery(raw: string): { fileQuery: string; line: number } | null {
-  const trimmed = raw.trim()
-  const match = trimmed.match(/^(.*?):(\d+)$/)
-  if (!match) return null
-  const line = Number(match[2])
-  if (!Number.isFinite(line) || line < 1) return null
-  return { fileQuery: match[1].trim().toLowerCase(), line }
-}
 
 const symbolIndex = computed<PRSymbolIndex>(() => {
   if (!review.pr) return new Map()
@@ -192,92 +183,152 @@ const actionItems = computed<PaletteItem[]>(() => {
 
 const items = computed<PaletteItem[]>(() => {
   const raw = query.value.trim()
-  const q = raw.toLowerCase()
-  const results: PaletteItem[] = []
 
   const lineJump = parseLineJumpQuery(raw)
   if (lineJump && review.pr) {
-    if (!lineJump.fileQuery && review.currentStep) {
-      results.push({
-        id: `line:current:${lineJump.line}`,
-        kind: 'line',
-        title: `Jump to line ${lineJump.line}`,
-        subtitle: review.currentStep.file.path,
-        path: review.currentStep.file.path,
-        line: lineJump.line,
-      })
-    }
-    for (const step of review.tourSteps) {
-      if (!lineJump.fileQuery && review.currentStep?.file.path === step.file.path) continue
-      if (!lineJump.fileQuery || step.file.path.toLowerCase().includes(lineJump.fileQuery)) {
-        results.push({
-          id: `line:${step.file.path}:${lineJump.line}`,
-          kind: 'line',
-          title: `${step.file.path.split('/').pop() ?? step.file.path}:${lineJump.line}`,
-          subtitle: `Jump to line ${lineJump.line} in ${step.file.path}`,
-          path: step.file.path,
-          line: lineJump.line,
-        })
-      }
-    }
-    return results.slice(0, 20)
+    return buildLineJumpItems(
+      review.tourSteps.map((step) => step.file.path),
+      review.currentStep?.file.path ?? null,
+      lineJump.fileQuery,
+      lineJump.line,
+      20,
+    )
   }
 
-  if (review.pr) {
-    if (!q || 'overview'.includes(q)) {
-      results.push({
+  const pr = review.pr
+  const canCheckout =
+    Boolean(pr) &&
+    pr!.state === 'OPEN' &&
+    !pr!.isMock &&
+    checkout.isAvailable() &&
+    checkout.isLinked(pr!.owner, pr!.repo)
+
+  if (!raw) {
+    const defaults: PaletteItem[] = []
+    if (pr) {
+      defaults.push({
         id: 'overview',
         kind: 'overview',
         title: 'PR Overview',
         subtitle: 'Description, checks, commits & conversation',
       })
-    }
 
-    const pr = review.pr
-    if (
-      pr.state === 'OPEN' &&
-      !pr.isMock &&
-      checkout.isAvailable() &&
-      checkout.isLinked(pr.owner, pr.repo) &&
-      (!q || 'check out checkout branch git'.includes(q) || pr.headRefName.toLowerCase().includes(q))
-    ) {
-      const branch = localBranchForPR(pr)
-      results.push({
-        id: 'checkout',
-        kind: 'checkout',
-        title: `Check out ${branch}`,
-        subtitle: `Fetch and switch ${checkout.repoPathFor(pr.owner, pr.repo)} to this PR`,
-      })
-    }
+      if (canCheckout) {
+        const branch = localBranchForPR(pr)
+        defaults.push({
+          id: 'checkout',
+          kind: 'checkout',
+          title: `Check out ${branch}`,
+          subtitle: `Fetch and switch ${checkout.repoPathFor(pr.owner, pr.repo)} to this PR`,
+        })
+      }
 
-    const fileLimit = q ? 15 : 8
-    let fileCount = 0
-    for (const step of review.tourSteps) {
-      if (!q || step.file.path.toLowerCase().includes(q)) {
-        results.push({
+      for (const step of review.tourSteps.slice(0, 8)) {
+        defaults.push({
           id: `file:${step.file.path}`,
           kind: 'file',
           title: step.file.path.split('/').pop() ?? step.file.path,
           subtitle: `Step ${step.stepIndex + 1} · ${step.file.path}`,
           path: step.file.path,
         })
-        fileCount += 1
-        if (fileCount >= fileLimit) break
       }
     }
 
-    if (q.length >= 2) {
-      let symCount = 0
+    defaults.push(...actionItems.value)
+    return defaults.slice(0, 30)
+  }
+
+  const ranked: RankedPaletteItem[] = []
+  let order = 0
+  const pushRanked = (entries: RankedPaletteItem[]) => {
+    for (const entry of entries) {
+      ranked.push({ item: entry.item, score: entry.score, order: order++ })
+    }
+  }
+
+  if (pr) {
+    const prCandidates: PaletteCandidate[] = [
+      {
+        item: {
+          id: 'overview',
+          kind: 'overview',
+          title: 'PR Overview',
+          subtitle: 'Description, checks, commits & conversation',
+        },
+      },
+    ]
+
+    if (canCheckout) {
+      const branch = localBranchForPR(pr)
+      prCandidates.push({
+        item: {
+          id: 'checkout',
+          kind: 'checkout',
+          title: `Check out ${branch}`,
+          subtitle: `Fetch and switch ${checkout.repoPathFor(pr.owner, pr.repo)} to this PR`,
+        },
+        extraSearchTexts: ['checkout', 'branch', 'git', pr.headRefName],
+      })
+    }
+
+    pushRanked(rankPaletteCandidates(prCandidates, raw))
+
+    const fileCandidates: PaletteCandidate[] = review.tourSteps.map((step) => {
+      const subtitlePrefix = `Step ${step.stepIndex + 1} · `
+      return {
+        item: {
+          id: `file:${step.file.path}`,
+          kind: 'file',
+          title: step.file.path.split('/').pop() ?? step.file.path,
+          subtitle: `${subtitlePrefix}${step.file.path}`,
+          path: step.file.path,
+        },
+        pathTarget: { text: step.file.path, subtitleOffset: subtitlePrefix.length },
+        matchSubtitle: false,
+      }
+    })
+    pushRanked(rankPaletteCandidates(fileCandidates, raw, 15))
+
+    if (raw.length >= 2) {
+      const matchedSymbols: Array<{
+        name: string
+        decls: ReturnType<PRSymbolIndex['get']>
+        score: number
+        indices: number[]
+        order: number
+      }> = []
+      let symIdx = 0
       for (const [name, decls] of symbolIndex.value.entries()) {
-        if (!name.toLowerCase().includes(q)) continue
-        for (const decl of decls.slice(0, 3)) {
-          results.push({
-            id: `sym:${decl.path}:${decl.line}:${name}`,
-            kind: 'symbol',
-            title: name,
-            subtitle: `${decl.kind} in ${decl.path}:${decl.line}`,
-            path: decl.path,
-            line: decl.line,
+        const res = fuzzyMatch(raw, name)
+        if (res) {
+          matchedSymbols.push({
+            name,
+            decls,
+            score: res.score,
+            indices: res.indices,
+            order: symIdx++,
+          })
+        }
+      }
+      matchedSymbols.sort((a, b) => b.score - a.score || a.order - b.order)
+
+      let symCount = 0
+      for (const sym of matchedSymbols) {
+        if (!sym.decls) continue
+        for (const decl of sym.decls.slice(0, 3)) {
+          ranked.push({
+            item: {
+              id: `sym:${decl.path}:${decl.line}:${sym.name}`,
+              kind: 'symbol',
+              title: sym.name,
+              subtitle: `${decl.kind} in ${decl.path}:${decl.line}`,
+              path: decl.path,
+              line: decl.line,
+              titleIndices: sym.indices,
+              subtitleIndices: [],
+            },
+            score: sym.score,
+            order: order++,
           })
           symCount += 1
           if (symCount >= 8) break
@@ -285,39 +336,38 @@ const items = computed<PaletteItem[]>(() => {
         if (symCount >= 8) break
       }
 
-      for (const thread of review.pr.threads) {
+      const threadCandidates: PaletteCandidate[] = pr.threads.map((thread) => {
         const body = thread.comments[0]?.body ?? ''
-        if (thread.path.toLowerCase().includes(q) || body.toLowerCase().includes(q)) {
-          const statusPrefix = [
-            thread.isResolved ? '[Resolved]' : '',
-            thread.isOutdated ? '[Outdated]' : '',
-          ]
-            .filter(Boolean)
-            .join(' ')
-          results.push({
+        const statusPrefix = [
+          thread.isResolved ? '[Resolved]' : '',
+          thread.isOutdated ? '[Outdated]' : '',
+        ]
+          .filter(Boolean)
+          .join(' ')
+        return {
+          item: {
             id: `thread:${thread.id}`,
             kind: 'thread',
             title: thread.subjectType === 'FILE' ? `${thread.path} (file)` : `${thread.path}:${thread.line}`,
             subtitle: `${statusPrefix ? `${statusPrefix} ` : ''}${formatThreadCollapsedSnippet(body, 90)}`,
             path: thread.path,
             line: thread.subjectType === 'FILE' ? undefined : thread.line,
-          })
+          },
+          extraSearchTexts: [body],
         }
-      }
+      })
+      pushRanked(rankPaletteCandidates(threadCandidates, raw))
     }
   }
 
-  for (const action of actionItems.value) {
-    if (
-      !q ||
-      action.title.toLowerCase().includes(q) ||
-      action.subtitle.toLowerCase().includes(q)
-    ) {
-      results.push(action)
-    }
-  }
+  const actionCandidates: PaletteCandidate[] = actionItems.value.map((action) => ({
+    item: action,
+    titleAliases: buildTitleAliases(action.title),
+  }))
+  pushRanked(rankPaletteCandidates(actionCandidates, raw))
 
-  return results.slice(0, 30)
+  ranked.sort((a, b) => b.score - a.score || a.order - b.order)
+  return ranked.slice(0, 30).map((r) => r.item)
 })
 
 watch(
@@ -461,8 +511,28 @@ function handleKeydown(e: KeyboardEvent) {
             <Terminal v-else class="h-4 w-4 shrink-0 text-ink-muted" />
 
             <div class="min-w-0 flex-1">
-              <div class="truncate text-xs font-semibold text-ink">{{ item.title }}</div>
-              <div class="truncate text-[11px] text-ink-muted">{{ item.subtitle }}</div>
+              <div class="truncate text-xs font-semibold text-ink">
+                <template
+                  v-for="(seg, sIdx) in splitFuzzySegments(item.title, item.titleIndices ?? [])"
+                  :key="sIdx"
+                >
+                  <span v-if="seg.matched" class="text-terra-text underline decoration-terra/40">
+                    {{ seg.text }}
+                  </span>
+                  <template v-else>{{ seg.text }}</template>
+                </template>
+              </div>
+              <div class="truncate text-[11px] text-ink-muted">
+                <template
+                  v-for="(seg, sIdx) in splitFuzzySegments(item.subtitle, item.subtitleIndices ?? [])"
+                  :key="sIdx"
+                >
+                  <span v-if="seg.matched" class="font-semibold text-terra-text underline decoration-terra/40">
+                    {{ seg.text }}
+                  </span>
+                  <template v-else>{{ seg.text }}</template>
+                </template>
+              </div>
             </div>
           </button>
         </div>
