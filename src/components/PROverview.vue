@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  ChevronUp,
   Clock,
   ExternalLink,
   FileCode,
@@ -33,7 +34,7 @@ import {
   X,
   XCircle,
 } from '@lucide/vue'
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import {
   formatThreadCollapsedSnippet,
   getOverviewConversationCounts,
@@ -70,6 +71,7 @@ import MarkdownContent from './MarkdownContent.vue'
 import MarkdownEditor from './MarkdownEditor.vue'
 import ReactionBar from './ReactionBar.vue'
 import PRStackBranch from './PRStackBranch.vue'
+import PRStackConnector from './PRStackConnector.vue'
 import PRStackNodeButton from './PRStackNodeButton.vue'
 import StrollSteppingTrail from './StrollSteppingTrail.vue'
 import ReviewerPicker from './ReviewerPicker.vue'
@@ -95,6 +97,63 @@ const checkoutTarget = computed<CheckoutTarget | null>(() => {
 })
 
 const commitsExpanded = ref(false)
+
+const STACK_COLLAPSED_MAX_HEIGHT = 160
+const stackBodyRef = ref<HTMLElement | null>(null)
+const isStackExpanded = ref(false)
+const isStackOverflowing = ref(false)
+let stackResizeObserver: ResizeObserver | null = null
+
+function updateStackOverflow() {
+  const el = stackBodyRef.value
+  if (!el) {
+    isStackOverflowing.value = false
+    return
+  }
+  isStackOverflowing.value = el.scrollHeight > STACK_COLLAPSED_MAX_HEIGHT + 2
+}
+
+function scrollCurrentStackNodeIntoView() {
+  const el = stackBodyRef.value
+  if (!el || typeof el.querySelector !== 'function') return
+  const currentEl = el.querySelector('[aria-current="true"]')
+  if (currentEl && typeof currentEl.scrollIntoView === 'function') {
+    currentEl.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }
+}
+
+watch(
+  stackBodyRef,
+  (el) => {
+    stackResizeObserver?.disconnect()
+    stackResizeObserver = null
+    if (!el) {
+      isStackOverflowing.value = false
+      return
+    }
+    updateStackOverflow()
+    if (typeof ResizeObserver !== 'undefined') {
+      stackResizeObserver = new ResizeObserver(updateStackOverflow)
+      stackResizeObserver.observe(el)
+    }
+  },
+  { flush: 'post' },
+)
+
+watch(
+  () => review.prStack,
+  async () => {
+    isStackExpanded.value = false
+    await nextTick()
+    updateStackOverflow()
+    scrollCurrentStackNodeIntoView()
+  },
+  { flush: 'post' },
+)
+
+onBeforeUnmount(() => {
+  stackResizeObserver?.disconnect()
+})
 
 const historyNewestFirst = computed(() => settings.historyOrder === 'newest')
 const historyOrderLabel = computed(() =>
@@ -1303,39 +1362,62 @@ async function handleRerequestReviewer(reviewer: ReviewerSummary) {
               : `${review.prStack.currentPosition} / ${review.prStack.totalCount}` }}
           </span>
         </div>
-        <span
-          v-if="review.prStack.baseIsNotDefault"
-          class="max-w-full min-w-0 truncate text-[11px] text-ink-faint"
-          :title="`Diff targets ${pr.baseRefName}`"
-        >
-          Diff targets <code class="font-mono text-ink-secondary">{{ pr.baseRefName }}</code>
-        </span>
+        <div class="flex items-center gap-2">
+          <span
+            v-if="review.prStack.baseIsNotDefault"
+            class="max-w-full min-w-0 truncate text-[11px] text-ink-faint"
+            :title="`Diff targets ${pr.baseRefName}`"
+          >
+            Diff targets <code class="font-mono text-ink-secondary">{{ pr.baseRefName }}</code>
+          </span>
+          <button
+            v-if="isStackOverflowing"
+            type="button"
+            :aria-expanded="isStackExpanded"
+            aria-controls="pr-stack-body"
+            class="inline-flex shrink-0 items-center gap-1 rounded-md border border-border bg-canvas px-2 py-0.5 text-[11px] font-medium text-ink-secondary transition-colors hover:border-terra-border hover:text-ink focus-visible:outline focus-visible:outline-terra"
+            @click="isStackExpanded = !isStackExpanded"
+          >
+            <ChevronUp v-if="isStackExpanded" class="h-3 w-3" />
+            <ChevronDown v-else class="h-3 w-3" />
+            <span>{{ isStackExpanded ? 'Collapse' : 'Expand' }}</span>
+          </button>
+        </div>
       </div>
 
       <div
         v-if="review.prStack.isBranching"
+        id="pr-stack-body"
+        ref="stackBodyRef"
         role="region"
         aria-label="PR dependency tree"
         tabindex="0"
-        class="overflow-x-auto rounded-lg focus-visible:outline focus-visible:outline-terra"
+        class="rounded-lg focus-visible:outline focus-visible:outline-terra"
+        :class="isStackExpanded ? 'overflow-x-auto' : 'max-h-40 overflow-auto'"
       >
         <div class="flex w-max min-w-full items-center justify-center px-1">
           <span class="rounded-lg border border-border bg-canvas-inset px-2 py-1 font-mono text-[11px] text-ink-muted">
             {{ review.prStack.rootBaseRef }}
           </span>
-          <span class="h-px w-7 shrink-0 bg-ink-faint" aria-hidden="true" />
+          <PRStackConnector class="w-7" />
           <ul role="list">
             <PRStackBranch :node="review.prStack.ancestors[0] ?? review.prStack.current" />
           </ul>
         </div>
       </div>
-      <div v-else class="flex flex-wrap items-center gap-1.5 text-xs">
+      <div
+        v-else
+        id="pr-stack-body"
+        ref="stackBodyRef"
+        class="flex flex-wrap items-center gap-1.5 text-xs"
+        :class="{ 'max-h-40 overflow-y-auto pr-1': !isStackExpanded }"
+      >
         <span class="max-w-full truncate rounded-lg border border-border bg-canvas-inset px-2 py-1 font-mono text-[11px] text-ink-muted" :title="review.prStack.rootBaseRef">
           {{ review.prStack.rootBaseRef }}
         </span>
         <template v-for="node in review.prStack.flatChain" :key="node.number">
           <span class="inline-flex max-w-full items-center gap-1.5">
-            <ArrowRight class="h-3 w-3 shrink-0 rotate-180 text-ink-faint" />
+            <PRStackConnector class="w-6" />
             <PRStackNodeButton :node="node" />
           </span>
         </template>

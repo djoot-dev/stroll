@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { PRStackNode } from '@/services/prStack'
+import PRStackConnector from './PRStackConnector.vue'
 import PRStackNodeButton from './PRStackNodeButton.vue'
 
 defineProps<{ node: PRStackNode }>()
@@ -9,7 +10,7 @@ defineProps<{ node: PRStackNode }>()
   <li class="stack-branch flex items-center py-0.5">
     <PRStackNodeButton :node="node" branched />
     <template v-if="node.children.length">
-      <span class="h-px w-3.5 shrink-0 bg-ink-faint" aria-hidden="true" />
+      <PRStackConnector class="w-4" />
       <ul role="list" class="stack-children">
         <PRStackBranch v-for="child in node.children" :key="child.number" :node="child" />
       </ul>
