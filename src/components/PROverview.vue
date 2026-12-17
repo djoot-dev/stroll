@@ -1409,7 +1409,7 @@ async function handleRerequestReviewer(reviewer: ReviewerSummary) {
         v-else
         id="pr-stack-body"
         ref="stackBodyRef"
-        class="flex flex-wrap items-center gap-1.5 text-xs"
+        class="flex flex-wrap items-center justify-center gap-1.5 text-xs"
         :class="{ 'max-h-40 overflow-y-auto pr-1': !isStackExpanded }"
       >
         <span class="max-w-full truncate rounded-lg border border-border bg-canvas-inset px-2 py-1 font-mono text-[11px] text-ink-muted" :title="review.prStack.rootBaseRef">
