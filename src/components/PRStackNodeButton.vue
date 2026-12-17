@@ -6,7 +6,6 @@ import { useReviewStore } from '@/stores/review'
 
 const props = defineProps<{
   node: PRStackNode
-  branched?: boolean
 }>()
 
 const review = useReviewStore()
