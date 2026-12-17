@@ -571,13 +571,13 @@ function handleHideGenerated() {
               :key="seg.key"
               type="button"
               data-testid="tour-progress-layer-segment"
-              class="relative overflow-hidden rounded-full transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-terra"
+              class="relative h-2.5 overflow-hidden rounded-full transition-[background-color,box-shadow,opacity] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-terra"
               :class="
                 seg.hasActive
-                  ? 'h-2.5 bg-terra-soft ring-2 ring-terra ring-offset-1 ring-offset-canvas-subtle'
+                  ? 'bg-terra-soft ring-2 ring-terra ring-offset-1 ring-offset-canvas-subtle'
                   : review.activeView === 'step'
-                    ? 'h-2 bg-canvas-elevated opacity-70 hover:opacity-100'
-                    : 'h-2 bg-canvas-elevated hover:opacity-90'
+                    ? 'bg-canvas-elevated opacity-70 hover:opacity-100'
+                    : 'bg-canvas-elevated hover:opacity-90'
               "
               :style="{ width: `${(seg.steps.length / review.tourSteps.length) * 100}%` }"
               :aria-label="`${seg.label}: ${seg.reviewedCount} of ${seg.steps.length} reviewed`"

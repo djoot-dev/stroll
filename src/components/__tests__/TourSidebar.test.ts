@@ -753,6 +753,16 @@ describe('TourSidebar stack navigation', () => {
     expect(String(updatedSegments[0].props.class)).toContain('opacity-70')
     expect(String(updatedSegments[0].props.class)).not.toContain('ring-offset-1')
 
+    const heightClasses = () =>
+      updatedSegments.map((segment) => String(segment.props.class).match(/\bh-\d+(?:\.\d+)?\b/g))
+    const heightsBeforeHandoff = heightClasses()
+
+    ;(updatedSegments[0].props.onClick as () => void)()
+    await nextTick()
+
+    expect(String(updatedSegments[0].props.class)).toContain('ring-offset-1')
+    expect(heightClasses()).toEqual(heightsBeforeHandoff)
+
     app.unmount()
   })
 })
