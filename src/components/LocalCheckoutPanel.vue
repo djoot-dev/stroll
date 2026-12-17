@@ -95,12 +95,12 @@ onBeforeUnmount(() => window.removeEventListener('focus', onWindowFocus))
       </button>
 
       <template v-else>
-        <span v-if="statusError" class="inline-flex flex-wrap items-center gap-1.5 text-crimson-text">
+        <span v-if="statusError" class="inline-flex min-w-0 flex-wrap items-center gap-1.5 text-crimson-text">
           <AlertTriangle class="h-3 w-3 shrink-0" />
-          <span>Linked checkout unavailable: {{ statusError }}</span>
+          <span class="min-w-0 break-words">Linked checkout unavailable: {{ statusError }}</span>
           <button
             type="button"
-            class="rounded border border-crimson-border bg-crimson-soft px-1.5 py-0.5 text-[10px] font-medium hover:underline"
+            class="shrink-0 whitespace-nowrap rounded border border-crimson-border bg-crimson-soft px-1.5 py-0.5 text-[10px] font-medium hover:underline"
             @click="linkCheckout"
           >
             Fix in Settings
@@ -110,15 +110,15 @@ onBeforeUnmount(() => window.removeEventListener('focus', onWindowFocus))
           <Loader2 class="h-3 w-3 animate-spin" />
           <span>Reading local checkout…</span>
         </span>
-        <span v-else-if="state.kind === 'on-pr'" class="inline-flex items-center gap-1.5 text-pine-text">
-          <CheckCircle2 class="h-3 w-3" />
-          <span>
+        <span v-else-if="state.kind === 'on-pr'" class="inline-flex max-w-full min-w-0 items-center gap-1.5 text-pine-text">
+          <CheckCircle2 class="h-3 w-3 shrink-0" />
+          <span class="min-w-0 break-all">
             Checked out locally: <span class="font-mono">{{ state.branch }}</span>
             <span v-if="status?.headOid" class="font-mono text-ink-faint"> @ {{ shortOid(status.headOid) }}</span>
           </span>
           <button
             type="button"
-            class="rounded p-0.5 text-pine-text/80 transition-colors hover:bg-pine-soft hover:text-pine-text"
+            class="shrink-0 rounded p-0.5 text-pine-text/80 transition-colors hover:bg-pine-soft hover:text-pine-text"
             title="Copy branch name"
             aria-label="Copy branch name"
             @click="copyBranch(state.branch)"
@@ -127,17 +127,17 @@ onBeforeUnmount(() => window.removeEventListener('focus', onWindowFocus))
             <Copy v-else class="h-3 w-3" />
           </button>
         </span>
-        <span v-else-if="state.kind === 'on-pr-stale'" class="inline-flex items-center gap-1 text-ochre-text">
-          <AlertTriangle class="h-3 w-3" />
-          <span>
+        <span v-else-if="state.kind === 'on-pr-stale'" class="inline-flex max-w-full min-w-0 items-center gap-1 text-ochre-text">
+          <AlertTriangle class="h-3 w-3 shrink-0" />
+          <span class="min-w-0 break-all">
             Local <span class="font-mono">{{ state.branch }}</span> is at
             <span class="font-mono">{{ shortOid(status?.headOid) }}</span>, PR head is
             <span class="font-mono">{{ shortOid(target.headRefOid) }}</span>
           </span>
         </span>
-        <span v-else class="inline-flex items-center gap-1 text-ink-muted">
-          <GitBranch class="h-3 w-3 text-ink-faint" />
-          <span>
+        <span v-else class="inline-flex max-w-full min-w-0 items-center gap-1 text-ink-muted">
+          <GitBranch class="h-3 w-3 shrink-0 text-ink-faint" />
+          <span class="min-w-0 break-all">
             Local checkout is on
             <span class="font-mono text-ink-secondary">{{ state.branch ?? 'a detached HEAD' }}</span>
           </span>
@@ -156,16 +156,16 @@ onBeforeUnmount(() => window.removeEventListener('focus', onWindowFocus))
         <button
           v-if="showAction"
           type="button"
-          class="inline-flex items-center gap-1 rounded-md border border-terra-border bg-terra-soft px-2 py-0.5 font-semibold text-terra-text transition-colors hover:bg-terra/20 disabled:opacity-40"
+          class="inline-flex max-w-full items-center gap-1 rounded-md border border-terra-border bg-terra-soft px-2 py-0.5 font-semibold text-terra-text transition-colors hover:bg-terra/20 disabled:opacity-40"
           :disabled="isBusy || !!actionDisabledReason"
           :aria-busy="isBusy"
           :title="actionDisabledReason ?? `Fetch and switch the linked checkout to ${localBranch}`"
           @click="runCheckout"
         >
-          <Loader2 v-if="isBusy" class="h-3 w-3 animate-spin" />
-          <GitBranch v-else class="h-3 w-3" />
-          <span>{{ isBusy ? 'Checking out…' : actionLabel }}</span>
-          <span v-if="!isBusy" class="font-mono font-normal">{{ localBranch }}</span>
+          <Loader2 v-if="isBusy" class="h-3 w-3 shrink-0 animate-spin" />
+          <GitBranch v-else class="h-3 w-3 shrink-0" />
+          <span class="shrink-0 whitespace-nowrap">{{ isBusy ? 'Checking out…' : actionLabel }}</span>
+          <span v-if="!isBusy" class="max-w-48 truncate font-mono font-normal">{{ localBranch }}</span>
         </button>
 
         <button

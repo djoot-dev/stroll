@@ -421,8 +421,8 @@ onBeforeUnmount(() => {
   <div class="flex h-screen flex-col overflow-hidden bg-canvas text-ink">
     <!-- Top Header -->
     <header class="shrink-0 border-b border-border bg-canvas-subtle">
-      <div class="mx-auto flex h-14 max-w-5xl items-center justify-between px-6">
-        <div class="flex items-center gap-2.5">
+      <div class="mx-auto flex h-14 max-w-5xl items-center justify-between gap-3 px-6">
+        <div class="flex shrink-0 items-center gap-2.5">
           <img
             src="/logo.svg"
             alt="Stroll"
@@ -434,11 +434,11 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
-        <div class="flex items-center gap-2">
+        <div class="flex min-w-0 items-center gap-2">
           <button
             v-if="review.pr"
             type="button"
-            class="inline-flex items-center gap-1.5 rounded-lg border border-terra-border bg-terra-soft/70 px-3 py-1.5 text-xs font-medium text-terra-text transition-colors hover:bg-terra-soft"
+            class="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-terra-border bg-terra-soft/70 px-3 py-1.5 text-xs font-medium text-terra-text transition-colors hover:bg-terra-soft"
             :title="`Return to ${review.prKey}`"
             @click="review.resumeActivePR()"
           >
@@ -448,7 +448,7 @@ onBeforeUnmount(() => {
 
           <button
             v-if="auth.isAuthenticated || auth.pat"
-            class="inline-flex items-center gap-1.5 rounded-lg border border-border bg-canvas px-3 py-1.5 text-xs text-ink-secondary transition-colors hover:bg-canvas-elevated disabled:opacity-50"
+            class="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-border bg-canvas px-3 py-1.5 text-xs text-ink-secondary transition-colors hover:bg-canvas-elevated disabled:opacity-50"
             :disabled="auth.isLoading"
             :aria-busy="auth.isLoading"
             title="Refresh pending PRs"
@@ -459,7 +459,7 @@ onBeforeUnmount(() => {
           </button>
 
           <button
-            class="inline-flex items-center gap-1.5 rounded-lg border border-border bg-canvas px-3 py-1.5 text-xs text-ink-secondary transition-colors hover:bg-canvas-elevated"
+            class="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-border bg-canvas px-3 py-1.5 text-xs text-ink-secondary transition-colors hover:bg-canvas-elevated"
             title="Link local repository checkouts for AST & git blame"
             @click="settings.openSettings('repositories')"
           >
@@ -474,16 +474,16 @@ onBeforeUnmount(() => {
           </button>
 
           <button
-            class="inline-flex items-center gap-1.5 rounded-lg border border-border bg-canvas px-3 py-1.5 text-xs transition-colors hover:bg-canvas-elevated"
+            class="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-border bg-canvas px-3 py-1.5 text-xs transition-colors hover:bg-canvas-elevated"
             :class="auth.isAuthenticated ? 'text-pine-text' : 'text-ink-secondary'"
             @click="settings.openSettings('github')"
           >
-            <KeyRound class="h-3.5 w-3.5" />
-            <span>{{ auth.viewer ? `@${auth.viewer.login}` : 'Connect GitHub' }}</span>
+            <KeyRound class="h-3.5 w-3.5 shrink-0" />
+            <span class="max-w-36 truncate sm:max-w-44">{{ auth.viewer ? `@${auth.viewer.login}` : 'Connect GitHub' }}</span>
           </button>
 
           <button
-            class="rounded-lg border border-border bg-canvas p-1.5 text-ink-muted transition-colors hover:bg-canvas-elevated hover:text-ink"
+            class="shrink-0 rounded-lg border border-border bg-canvas p-1.5 text-ink-muted transition-colors hover:bg-canvas-elevated hover:text-ink"
             :title="settings.resolvedTheme === 'dark' ? 'Switch to Warm Light theme' : 'Switch to Deep Pine Dark theme'"
             @click="settings.toggleTheme()"
           >
@@ -492,7 +492,7 @@ onBeforeUnmount(() => {
           </button>
 
           <button
-            class="rounded-lg border border-border bg-canvas p-1.5 text-ink-muted transition-colors hover:bg-canvas-elevated hover:text-ink"
+            class="shrink-0 rounded-lg border border-border bg-canvas p-1.5 text-ink-muted transition-colors hover:bg-canvas-elevated hover:text-ink"
             :title="`Settings (${modComma})`"
             @click="settings.openSettings('general')"
           >
@@ -979,15 +979,15 @@ onBeforeUnmount(() => {
                 @keydown.enter.self.prevent="openInboxItem(item)"
                 @keydown.space.self.prevent="openInboxItem(item)"
               >
-                <div class="min-w-0 space-y-1">
+                <div class="min-w-0 flex-1 space-y-1">
                   <div class="flex flex-wrap items-center gap-1.5">
-                    <span class="font-mono text-xs font-medium text-terra-text">
+                    <span class="max-w-full truncate font-mono text-xs font-medium text-terra-text">
                       {{ item.owner }}/{{ item.repo }}#{{ item.number }}
                     </span>
                     <span class="text-xs text-ink-faint">·</span>
-                    <span class="text-xs text-ink-muted">@{{ item.author.login }}</span>
+                    <span class="max-w-40 truncate text-xs text-ink-muted">@{{ item.author.login }}</span>
                     <span class="text-xs text-ink-faint">·</span>
-                    <span class="text-xs text-ink-faint">{{ formatRelativeTime(item.updatedAt) }}</span>
+                    <span class="whitespace-nowrap text-xs text-ink-faint">{{ formatRelativeTime(item.updatedAt) }}</span>
 
                     <!-- Draft pill -->
                     <span

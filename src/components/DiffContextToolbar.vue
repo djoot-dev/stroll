@@ -50,7 +50,7 @@ const altName = altKeyName()
       class="flex flex-nowrap items-center justify-between gap-2 rounded-t-2xl border border-border bg-canvas-subtle/95 px-3.5 py-1.5 text-[11px] text-ink-muted backdrop-blur-sm"
     >
       <div class="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
-        <span class="shrink-0 text-ink-muted">Click or drag line numbers to comment</span>
+        <span class="min-w-0 truncate text-ink-muted" title="Click or drag line numbers to comment">Click or drag line numbers to comment</span>
         <template v-if="activeScopes.length > 0">
           <span class="shrink-0 text-ink-faint">·</span>
           <div class="flex min-w-0 items-center gap-1 overflow-hidden font-mono text-[11px] text-terra-text">
@@ -68,7 +68,7 @@ const altName = altKeyName()
         </span>
       </div>
 
-      <div class="flex shrink-0 items-center gap-2">
+      <div class="flex shrink-0 items-center gap-2 overflow-x-auto no-scrollbar">
         <button
           v-if="hasGaps"
           type="button"

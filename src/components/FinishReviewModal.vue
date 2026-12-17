@@ -273,15 +273,18 @@ onBeforeUnmount(() => {
         aria-label="Finish Review"
         class="stroll-elevated flex max-h-[90vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-border bg-canvas-subtle"
       >
-        <div class="flex shrink-0 items-center justify-between border-b border-border px-5 py-3.5">
-          <div class="flex items-center gap-2">
-            <Send class="h-4 w-4 text-pine" />
-            <h2 class="text-sm font-semibold text-ink">
+        <div class="flex shrink-0 items-center justify-between gap-3 border-b border-border px-5 py-3.5">
+          <div class="flex min-w-0 flex-1 items-center gap-2">
+            <Send class="h-4 w-4 shrink-0 text-pine" />
+            <h2
+              class="truncate text-sm font-semibold text-ink"
+              :title="`Finish Review — ${review.pr.owner}/${review.pr.repo}#${review.pr.number}`"
+            >
               Finish Review — {{ review.pr.owner }}/{{ review.pr.repo }}#{{ review.pr.number }}
             </h2>
           </div>
           <button
-            class="rounded-lg p-1 text-ink-muted hover:bg-canvas-elevated hover:text-ink disabled:opacity-40"
+            class="shrink-0 rounded-lg p-1 text-ink-muted hover:bg-canvas-elevated hover:text-ink disabled:opacity-40"
             :disabled="review.isSubmittingReview"
             aria-label="Close finish review modal"
             @click="review.showFinishModal = false"
@@ -293,11 +296,11 @@ onBeforeUnmount(() => {
         <div class="flex-1 space-y-4 overflow-y-auto p-5">
           <!-- Pending Draft Comments Summary -->
           <div class="space-y-2">
-            <div class="flex items-center justify-between text-xs">
-              <span class="font-medium text-ink-secondary">
+            <div class="flex items-center justify-between gap-2 text-xs">
+              <span class="min-w-0 truncate font-medium text-ink-secondary">
                 Pending Inline Comments ({{ review.draftComments.length }})
               </span>
-              <span class="text-ink-muted">
+              <span class="shrink-0 whitespace-nowrap text-ink-muted">
                 {{ review.reviewedCount }} / {{ review.tourSteps.length }} files marked reviewed
               </span>
             </div>

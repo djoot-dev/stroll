@@ -457,9 +457,9 @@ function handleKeydown(e: KeyboardEvent) {
           </button>
         </div>
 
-        <div class="flex items-center justify-between border-t border-border-muted bg-canvas px-4 py-1.5 text-[10.5px] text-ink-faint">
-          <span>Tip: type <code class="font-mono text-ink-muted">:42</code> or <code class="font-mono text-ink-muted">file:42</code> to jump to a line</span>
-          <div class="flex items-center gap-3">
+        <div class="flex items-center justify-between gap-3 border-t border-border-muted bg-canvas px-4 py-1.5 text-[10.5px] text-ink-faint">
+          <span class="min-w-0 truncate">Tip: type <code class="font-mono text-ink-muted">:42</code> or <code class="font-mono text-ink-muted">file:42</code> to jump to a line</span>
+          <div class="flex shrink-0 items-center gap-3 whitespace-nowrap">
             <span><kbd class="font-mono text-ink-muted">↑↓</kbd> Navigate</span>
             <span><kbd class="font-mono text-ink-muted">↵</kbd> Open</span>
             <span><kbd class="font-mono text-ink-muted">Esc</kbd> Close</span>

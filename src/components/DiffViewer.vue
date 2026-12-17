@@ -1240,9 +1240,9 @@ defineExpose({
           class="animate-pop-in mx-3 rounded-xl border border-ochre-border bg-ochre-soft p-3 font-sans transition-shadow"
           :class="flashDraftId === draft.id ? 'ring-2 ring-ochre-text' : ''"
         >
-          <div class="flex items-center justify-between text-[11px]">
-            <span class="font-semibold text-ochre-text">Pending Draft (File)</span>
-            <div class="flex items-center gap-3">
+          <div class="flex items-center justify-between gap-2 text-[11px]">
+            <span class="min-w-0 truncate font-semibold text-ochre-text">Pending Draft (File)</span>
+            <div class="flex shrink-0 items-center gap-3 whitespace-nowrap">
               <button
                 class="inline-flex items-center gap-1 text-ink-muted hover:text-ink"
                 title="Edit draft"
@@ -1346,9 +1346,9 @@ defineExpose({
             v-if="step.file.previousPath"
             class="flex flex-wrap items-center justify-center gap-1.5 font-mono text-[11px] text-ink-muted"
           >
-            <span>{{ step.file.previousPath }}</span>
-            <ArrowRight class="h-3 w-3 text-ochre-text" />
-            <span class="text-ink">{{ step.file.path }}</span>
+            <span class="break-all">{{ step.file.previousPath }}</span>
+            <ArrowRight class="h-3 w-3 shrink-0 text-ochre-text" />
+            <span class="break-all text-ink">{{ step.file.path }}</span>
           </p>
         </div>
       </div>

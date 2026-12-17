@@ -250,7 +250,7 @@ async function handleToggleResolve() {
       </div>
 
       <button
-        class="inline-flex items-center gap-1 rounded-lg border border-border bg-canvas px-2 py-0.5 text-[10.5px] text-ink-secondary transition-all hover:bg-canvas-elevated active:scale-[0.97] disabled:opacity-40"
+        class="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-border bg-canvas px-2 py-0.5 text-[10.5px] text-ink-secondary transition-all hover:bg-canvas-elevated active:scale-[0.97] disabled:opacity-40"
         :disabled="isTogglingResolve"
         :aria-busy="isTogglingResolve"
         @click="handleToggleResolve"
@@ -279,9 +279,9 @@ async function handleToggleResolve() {
         class="space-y-1.5 px-3 py-2.5"
       >
         <div class="flex items-center justify-between gap-2 text-[11px]">
-          <span class="font-semibold text-ink">@{{ comment.author.login }}</span>
-          <div class="flex items-center gap-2">
-            <span class="text-ink-faint">
+          <span class="min-w-0 truncate font-semibold text-ink">@{{ comment.author.login }}</span>
+          <div class="flex shrink-0 items-center gap-2">
+            <span class="whitespace-nowrap text-ink-faint">
               {{ new Date(comment.createdAt).toLocaleString() }}
             </span>
             <button
