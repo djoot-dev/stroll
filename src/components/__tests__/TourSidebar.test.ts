@@ -15,8 +15,6 @@ import TourStepItem from '../TourStepItem.vue'
 import tourStepItemSource from '../TourStepItem.vue?raw'
 import SelectDropdown from '../SelectDropdown.vue'
 import selectDropdownSource from '../SelectDropdown.vue?raw'
-import StrollSteppingTrail from '../StrollSteppingTrail.vue'
-import strollSteppingTrailSource from '../StrollSteppingTrail.vue?raw'
 
 const openExternalUrlMock = vi.fn<(url: string) => Promise<void>>(async () => undefined)
 const fetchPullRequestMock = vi.fn<
@@ -107,12 +105,6 @@ const ClientTourStepItem = compileClientSFC(
   'TourStepItem.vue',
 )
 
-const ClientStrollSteppingTrail = compileClientSFC(
-  StrollSteppingTrail as Vue.ComponentOptions,
-  strollSteppingTrailSource,
-  'StrollSteppingTrail.vue',
-)
-
 function buildClientTourSidebar() {
   return compileClientSFC(
     TourSidebar as Vue.ComponentOptions,
@@ -120,7 +112,6 @@ function buildClientTourSidebar() {
     'TourSidebar.vue',
     {
       SelectDropdown: ClientSelectDropdown,
-      StrollSteppingTrail: ClientStrollSteppingTrail,
       TourStepItem: ClientTourStepItem,
     },
   )
@@ -754,5 +745,55 @@ describe('TourSidebar stack navigation', () => {
     expect(String(updatedSegments[0].props.class)).not.toContain('ring-offset-1')
 
     app.unmount()
+  })
+
+  it.each([
+    [2, 'tour-progress-stones'],
+    [13, 'tour-progress-layers'],
+  ])('pulses the %i-step trail on completion and clears the animation', async (stepCount, testId) => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const review = useReviewStore()
+    review.pr = makePR({
+      files: Array.from({ length: stepCount }, (_, index) => ({
+        ...MOCK_PR.files[0],
+        path: `src/step-${index}.ts`,
+      })),
+    })
+
+    const root: MockNode = { type: 'root', props: {}, children: [] }
+    const app = createApp(ClientTourSidebar)
+    app.provide(ssrContextKey, { modules: new Set() })
+    app.use(pinia)
+
+    vi.stubGlobal('window', {
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      matchMedia: () => ({ matches: false }),
+    })
+    try {
+      app.mount(root)
+      const trail = findNodes(root, (node) => node.props['data-testid'] === testId)[0]
+
+      for (const step of review.tourSteps.slice(0, -1)) {
+        await review.toggleReviewed(step.file.path)
+      }
+      expect(trail.props.class).not.toContain('animate-tour-trail-pulse')
+
+      await review.toggleReviewed(review.tourSteps[stepCount - 1].file.path)
+      expect(trail.props.class).toContain('animate-tour-trail-pulse')
+      expect(collectText(root)).toContain('All steps reviewed')
+
+      ;(trail.props.onAnimationend as (event: object) => void)({
+        target: trail,
+        currentTarget: trail,
+      })
+      await nextTick()
+      expect(trail.props.class).not.toContain('animate-tour-trail-pulse')
+      expect(collectText(root)).toContain('All steps reviewed')
+    } finally {
+      app.unmount()
+      vi.unstubAllGlobals()
+    }
   })
 })

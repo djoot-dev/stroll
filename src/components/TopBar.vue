@@ -29,6 +29,7 @@ import {
   X,
 } from '@lucide/vue'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { useTourCompletionMotion } from '@/composables/useTourCompletionMotion'
 import { copyToClipboard, openExternalUrl } from '@/services/native'
 import { formatShortcut } from '@/services/shortcuts'
 import { useAuthStore } from '@/stores/auth'
@@ -47,6 +48,7 @@ const emit = defineEmits<{
 const auth = useAuthStore()
 const review = useReviewStore()
 const settings = useSettingsStore()
+const playCompletionMotion = useTourCompletionMotion(() => review.prKey || null)
 
 const menuOpen = ref(false)
 const menuContainerRef = ref<HTMLElement | null>(null)
@@ -326,11 +328,7 @@ function handleThreadStepperSummaryClick() {
           <div class="hidden h-1.5 w-24 overflow-hidden rounded-full bg-canvas-elevated lg:block">
             <div
               class="h-full rounded-full transition-all duration-200"
-              :class="
-                review.tourSteps.length > 0 && !review.hasUnreviewedSteps
-                  ? 'bg-pine'
-                  : 'bg-terra'
-              "
+              :class="review.isTourComplete ? 'bg-pine' : 'bg-terra'"
               :style="{ width: review.activeView === 'overview' ? '0%' : `${review.progressPercent}%` }"
             />
           </div>
@@ -581,17 +579,18 @@ function handleThreadStepperSummaryClick() {
         <button
           v-if="review.pr"
           class="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-pine px-3 py-1 text-xs font-semibold text-white shadow-xs transition-all hover:bg-pine-hover active:scale-[0.97]"
-          :class="
-            review.tourSteps.length > 0 && !review.hasUnreviewedSteps
-              ? 'ring-2 ring-pine-border shadow-sm'
-              : ''
-          "
+          :class="{
+            'ring-2 ring-pine-border shadow-sm': review.isTourComplete,
+            'animate-finish-review-nudge': playCompletionMotion,
+          }"
           :title="
             review.draftComments.length > 0
               ? `Finish & Submit Review (R) · ${review.draftComments.length} pending draft comment${review.draftComments.length === 1 ? '' : 's'}`
               : 'Finish & Submit Review (R)'
           "
           @click="review.showFinishModal = true"
+          @animationend.self="playCompletionMotion = false"
+          @animationcancel.self="playCompletionMotion = false"
         >
           <Send class="h-3.5 w-3.5" />
           <span>Finish Review</span>

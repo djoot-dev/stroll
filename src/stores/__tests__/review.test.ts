@@ -1564,7 +1564,7 @@ describe('useReviewStore incremental re-review (since last review)', () => {
     expect(freshStore.zenMode).toBe(false)
   })
 
-  it('shows the tour complete banner only when marking the final unreviewed step reviewed', async () => {
+  it('signals completion and shows the banner only when marking the final unreviewed step', async () => {
     const store = useReviewStore()
     await store.loadMockPR()
 
@@ -1575,20 +1575,24 @@ describe('useReviewStore incremental re-review (since last review)', () => {
     for (let i = 0; i < store.tourSteps.length - 1; i++) {
       await store.toggleReviewed(store.tourSteps[i].file.path)
       expect(store.showTourCompleteBanner).toBe(false)
+      expect(store.tourCompletionSequence).toBe(0)
     }
 
     // Mark the final unreviewed step reviewed
     const lastPath = store.tourSteps[store.tourSteps.length - 1].file.path
     await store.toggleReviewed(lastPath)
     expect(store.showTourCompleteBanner).toBe(true)
+    expect(store.tourCompletionSequence).toBe(1)
 
     // Unmarking a step hides the banner
     await store.toggleReviewed(store.tourSteps[0].file.path)
     expect(store.showTourCompleteBanner).toBe(false)
+    expect(store.tourCompletionSequence).toBe(1)
 
     // Re-marking that remaining step shows the banner again
     await store.toggleReviewed(store.tourSteps[0].file.path)
     expect(store.showTourCompleteBanner).toBe(true)
+    expect(store.tourCompletionSequence).toBe(2)
 
     // Dismissing hides the banner
     store.dismissTourCompleteBanner()
@@ -1611,6 +1615,8 @@ describe('useReviewStore incremental re-review (since last review)', () => {
     // Reloading a PR also resets banner state
     store.showFinishModal = false
     await store.loadMockPR()
+    expect(store.isTourComplete).toBe(true)
+    expect(store.tourCompletionSequence).toBe(0)
     expect(store.showTourCompleteBanner).toBe(false)
   })
 
