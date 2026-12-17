@@ -10,6 +10,11 @@ describe('isGitHubPrivateImageUrl', () => {
       ),
     ).toBe(true)
     expect(
+      isGitHubPrivateImageUrl(
+        'https://github.com/acme/stroll/assets/12345/1a2b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d',
+      ),
+    ).toBe(true)
+    expect(
       isGitHubPrivateImageUrl('https://private-user-images.githubusercontent.com/123/456.png'),
     ).toBe(true)
     expect(isGitHubPrivateImageUrl('https://user-images.githubusercontent.com/123/456.png')).toBe(
@@ -17,6 +22,9 @@ describe('isGitHubPrivateImageUrl', () => {
     )
     expect(
       isGitHubPrivateImageUrl('https://raw.githubusercontent.com/acme/stroll/abc123/docs/img.png'),
+    ).toBe(true)
+    expect(
+      isGitHubPrivateImageUrl('https://github.com/acme/stroll/blob/main/docs/img.png?raw=true'),
     ).toBe(true)
   })
 

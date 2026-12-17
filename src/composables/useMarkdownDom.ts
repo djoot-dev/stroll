@@ -4,6 +4,10 @@ import {
   fetchFileBlobDataUrl,
   fetchPRReferenceMetadataBatch,
   getCachedPRReferenceMeta,
+  getCachedSignedAssetUrl,
+  getGitHubHost,
+  isGitHubAssetUrl,
+  resolveGitHubAssetUrl,
   type PRReferenceMeta,
 } from '@/services/github'
 import { httpFetch } from '@/services/http'
@@ -14,20 +18,19 @@ import { useReviewStore } from '@/stores/review'
 const repoImageCache = new Map<string, string | null>()
 
 export function isGitHubPrivateImageUrl(rawUrl: string): boolean {
+  if (isGitHubAssetUrl(rawUrl)) return true
   try {
     const parsed = new URL(rawUrl)
     if (parsed.protocol !== 'https:') return false
+    if (parsed.hostname === 'raw.githubusercontent.com') return true
+    const host = parsed.hostname.toLowerCase()
     if (
-      parsed.hostname === 'github.com' &&
-      parsed.pathname.startsWith('/user-attachments/assets/')
+      (host === 'github.com' || host === getGitHubHost().toLowerCase()) &&
+      /^\/[^/]+\/[^/]+\/(?:raw|blob)\//i.test(parsed.pathname)
     ) {
       return true
     }
-    return (
-      parsed.hostname === 'private-user-images.githubusercontent.com' ||
-      parsed.hostname === 'user-images.githubusercontent.com' ||
-      parsed.hostname === 'raw.githubusercontent.com'
-    )
+    return false
   } catch {
     return false
   }
@@ -134,35 +137,63 @@ export function useMarkdownDom(
     }
   }
 
+  function getActivePRContext() {
+    if (!review.pr || review.pr.isMock) return null
+    return {
+      owner: review.pr.owner,
+      repo: review.pr.repo,
+      number: review.pr.number,
+    }
+  }
+
   async function resolvePrivateVideos() {
     await nextTick()
     const el = rootRef.value
     if (!el || !auth.pat) return
     const videos = el.querySelectorAll<HTMLVideoElement>('video[data-video-attachment]')
     for (const video of videos) {
-      if (video.dataset.authResolved) continue
+      if (video.dataset.videoBound) continue
+      video.dataset.videoBound = '1'
       const rawUrl = video.getAttribute('data-video-attachment')
-      if (!rawUrl || !rawUrl.startsWith('https://github.com/user-attachments/assets/')) continue
-      video.addEventListener(
-        'error',
-        async () => {
-          if (video.dataset.authResolved) return
-          video.dataset.authResolved = '1'
-          try {
-            const res = await httpFetch(rawUrl, {
-              headers: { Authorization: `Bearer ${auth.pat}` },
-            })
-            if (!res.ok) return
-            const blob = await res.blob()
-            const objectUrl = URL.createObjectURL(blob)
-            blobUrls.push(objectUrl)
-            video.src = objectUrl
-          } catch {
-            // Leave fallback "Open in browser" link usable
+      if (!rawUrl || !isGitHubAssetUrl(rawUrl)) continue
+
+      const cachedSigned = getCachedSignedAssetUrl(rawUrl)
+      if (cachedSigned && cachedSigned !== video.getAttribute('src')) {
+        video.dataset.signedApplied = '1'
+        video.src = cachedSigned
+      }
+
+      video.addEventListener('error', async () => {
+        if (!video.dataset.signedRefreshed) {
+          video.dataset.signedRefreshed = '1'
+          const signedUrl = await resolveGitHubAssetUrl(auth.pat, rawUrl, getActivePRContext(), {
+            forceRefresh: Boolean(video.dataset.signedApplied),
+          })
+          if (signedUrl && signedUrl !== video.src) {
+            video.src = signedUrl
+            return
           }
-        },
-        { once: true },
-      )
+        }
+        if (video.dataset.authResolved) return
+        video.dataset.authResolved = '1'
+        try {
+          const targetUrl = getCachedSignedAssetUrl(rawUrl)
+          const res = targetUrl
+            ? await httpFetch(targetUrl)
+            : await httpFetch(rawUrl, {
+                headers: { Authorization: `Bearer ${auth.pat}` },
+              })
+          if (!res.ok) return
+          const contentType = res.headers?.get?.('content-type') ?? ''
+          if (contentType.includes('text/html')) return
+          const blob = await res.blob()
+          const objectUrl = URL.createObjectURL(blob)
+          blobUrls.push(objectUrl)
+          video.src = objectUrl
+        } catch {
+          // Leave fallback "Open in browser" link usable
+        }
+      })
     }
   }
 
@@ -226,35 +257,82 @@ export function useMarkdownDom(
         }
       }
 
-      const handleImageError = async () => {
-        if (!img.dataset.authResolved) {
-          img.dataset.authResolved = '1'
+      // Proactively swap GitHub private asset URLs with fresh signed URLs from bodyHTML
+      let swappedToSigned = false
+      if (originalUrl && isGitHubAssetUrl(originalUrl)) {
+        const cachedSigned = getCachedSignedAssetUrl(originalUrl)
+        if (cachedSigned && cachedSigned !== img.getAttribute('src')) {
+          img.dataset.signedApplied = '1'
+          img.src = cachedSigned
+          swappedToSigned = true
+        }
+      }
 
-          // 1. Relative repo image -> fetch via authenticated GitHub Contents/Blobs API
-          if (repoPath && refOid && auth.pat && review.pr && !review.pr.isMock) {
-            const dataUrl = await resolveRepoImageViaApi(repoPath, refOid)
-            if (dataUrl) {
-              img.src = dataUrl
+      const handleImageError = async () => {
+        // 1. Relative repo image -> fetch via authenticated GitHub Contents/Blobs API
+        if (
+          !img.dataset.repoApiAttempted &&
+          repoPath &&
+          refOid &&
+          auth.pat &&
+          review.pr &&
+          !review.pr.isMock
+        ) {
+          img.dataset.repoApiAttempted = '1'
+          const dataUrl = await resolveRepoImageViaApi(repoPath, refOid)
+          if (dataUrl) {
+            img.src = dataUrl
+            return
+          }
+        }
+
+        // 2. Private GitHub asset URL -> resolve/refresh short-lived signed URL via bodyHTML / /markdown
+        if (
+          !img.dataset.signedRefreshed &&
+          originalUrl &&
+          auth.pat &&
+          isGitHubAssetUrl(originalUrl)
+        ) {
+          img.dataset.signedRefreshed = '1'
+          const signedUrl = await resolveGitHubAssetUrl(
+            auth.pat,
+            originalUrl,
+            getActivePRContext(),
+            { forceRefresh: Boolean(img.dataset.signedApplied) },
+          )
+          if (signedUrl && signedUrl !== img.src) {
+            img.src = signedUrl
+            return
+          }
+        }
+
+        // 3. Fallback: fetch via httpFetch -> blob URL (signed URL without Bearer, or raw.githubusercontent.com with Bearer)
+        if (
+          !img.dataset.authResolved &&
+          originalUrl &&
+          auth.pat &&
+          isGitHubPrivateImageUrl(originalUrl)
+        ) {
+          img.dataset.authResolved = '1'
+          try {
+            const signedTarget = isGitHubAssetUrl(originalUrl)
+              ? getCachedSignedAssetUrl(originalUrl)
+              : null
+            const res = signedTarget
+              ? await httpFetch(signedTarget)
+              : await httpFetch(originalUrl, {
+                  headers: { Authorization: `Bearer ${auth.pat}` },
+                })
+            const contentType = res.headers?.get?.('content-type') ?? ''
+            if (res.ok && !contentType.includes('text/html')) {
+              const blob = await res.blob()
+              const objectUrl = URL.createObjectURL(blob)
+              blobUrls.push(objectUrl)
+              img.src = objectUrl
               return
             }
-          }
-
-          // 2. Private GitHub attachment / raw image URL -> fetch with Bearer PAT
-          if (originalUrl && auth.pat && isGitHubPrivateImageUrl(originalUrl)) {
-            try {
-              const res = await httpFetch(originalUrl, {
-                headers: { Authorization: `Bearer ${auth.pat}` },
-              })
-              if (res.ok) {
-                const blob = await res.blob()
-                const objectUrl = URL.createObjectURL(blob)
-                blobUrls.push(objectUrl)
-                img.src = objectUrl
-                return
-              }
-            } catch {
-              // Fall through to broken-image fallback UI
-            }
+          } catch {
+            // Fall through to broken-image fallback UI
           }
         }
 
@@ -266,7 +344,7 @@ export function useMarkdownDom(
       })
 
       // Handle images that have no initial src (e.g. relative path without refOid) or already failed before listener attached
-      if (!img.getAttribute('src') || (img.complete && img.naturalWidth === 0)) {
+      if (!swappedToSigned && (!img.getAttribute('src') || (img.complete && img.naturalWidth === 0))) {
         void handleImageError()
       }
     }

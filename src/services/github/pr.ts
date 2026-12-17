@@ -1,3 +1,4 @@
+import { registerSignedAssetUrlsFromHtml } from './assets'
 import { httpFetch } from '../http'
 import { gitReadBlobs, isTauriRuntime, type GitBlobSpec } from '../native'
 import { isGeneratedOrLockfile } from '../readingOrder'
@@ -541,6 +542,7 @@ export async function fetchPullRequest(
           number
           title
           body
+          bodyHTML
           url
           state
           isDraft
@@ -643,6 +645,7 @@ export async function fetchPullRequest(
               id
               state
               body
+              bodyHTML
               submittedAt
               author {
                 login
@@ -669,6 +672,7 @@ export async function fetchPullRequest(
             nodes {
               id
               body
+              bodyHTML
               createdAt
               author {
                 login
@@ -712,6 +716,7 @@ export async function fetchPullRequest(
                 nodes {
                   id
                   body
+                  bodyHTML
                   createdAt
                   state
                   diffHunk
@@ -782,6 +787,7 @@ export async function fetchPullRequest(
         number: number
         title: string
         body: string
+        bodyHTML?: string | null
         url: string
         state: 'OPEN' | 'CLOSED' | 'MERGED'
         isDraft: boolean
@@ -833,6 +839,7 @@ export async function fetchPullRequest(
             id: string
             state: PRReviewState
             body: string
+            bodyHTML?: string | null
             submittedAt: string | null
             author: GitHubUser | null
             reactionGroups?: RawReactionGroup[]
@@ -842,6 +849,7 @@ export async function fetchPullRequest(
           nodes: Array<{
             id: string
             body: string
+            bodyHTML?: string | null
             createdAt: string
             author: GitHubUser | null
             reactionGroups?: RawReactionGroup[]
@@ -998,6 +1006,20 @@ export async function fetchPullRequest(
 
   const allThreadNodes = [...pr.reviewThreads.nodes, ...extraThreads]
   const threads: ReviewThread[] = mapReviewThreads(allThreadNodes)
+
+  // Register short-lived signed URLs for private GitHub attachments from bodyHTML
+  registerSignedAssetUrlsFromHtml(pr.bodyHTML)
+  for (const r of pr.reviews?.nodes ?? []) {
+    registerSignedAssetUrlsFromHtml(r?.bodyHTML)
+  }
+  for (const c of pr.comments?.nodes ?? []) {
+    registerSignedAssetUrlsFromHtml(c?.bodyHTML)
+  }
+  for (const t of allThreadNodes) {
+    for (const c of t.comments.nodes) {
+      registerSignedAssetUrlsFromHtml(c.bodyHTML)
+    }
+  }
 
   const labels: PRLabel[] = (pr.labels?.nodes ?? [])
     .filter((l): l is PRLabel => Boolean(l && l.name))

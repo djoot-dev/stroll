@@ -55,6 +55,7 @@ export interface RawThreadNode {
     nodes: Array<{
       id: string
       body: string
+      bodyHTML?: string | null
       createdAt: string
       state: string
       diffHunk?: string | null
@@ -127,6 +128,7 @@ export async function fetchRemainingReviewThreads(
                 nodes {
                   id
                   body
+                  bodyHTML
                   createdAt
                   state
                   diffHunk
