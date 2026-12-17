@@ -128,13 +128,13 @@ const displayStatus = computed(() =>
   </div>
 </template>
 
-<style scoped>
+<style>
 /*
  * In dark mode, pale sage-soft + blur-3xl produces a washed-out, banded gray-green
  * fog on #0f1915. Use smooth multi-stop radial gradients in deep pine and warm
  * terracotta instead, while preserving the light-theme halo as-is.
  */
-:global(html.dark) .splash-glow-primary {
+html.dark .splash-glow-primary {
   width: 26rem;
   height: 26rem;
   background: radial-gradient(
@@ -147,7 +147,7 @@ const displayStatus = computed(() =>
   filter: none;
 }
 
-:global(html.dark) .splash-glow-accent {
+html.dark .splash-glow-accent {
   width: 16rem;
   height: 16rem;
   background: radial-gradient(
