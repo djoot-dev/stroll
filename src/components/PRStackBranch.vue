@@ -6,7 +6,7 @@ defineProps<{ node: PRStackNode }>()
 </script>
 
 <template>
-  <li class="stack-branch flex items-center py-1.5">
+  <li class="stack-branch flex items-center py-0.5">
     <PRStackNodeButton :node="node" branched />
     <template v-if="node.children.length">
       <span class="h-px w-3.5 shrink-0 bg-ink-faint" aria-hidden="true" />

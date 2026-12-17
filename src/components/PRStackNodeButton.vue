@@ -22,10 +22,16 @@ const isOpening = computed(() => {
     :disabled="node.isCurrent || review.isLoadingPR"
     :aria-current="node.isCurrent ? 'true' : undefined"
     :aria-busy="isOpening"
-    :title="node.isCurrent ? 'Current PR' : `Open #${node.number}: ${node.title}`"
-    class="inline-flex items-center gap-1.5 rounded-lg border px-2.5 text-left text-[11px] transition-colors"
+    :title="
+      !node.isCurrent
+        ? `Open #${node.number}: ${node.title}`
+        : branched
+          ? `Current PR #${node.number}: ${node.title}`
+          : 'Current PR'
+    "
+    class="inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-left text-[11px] transition-colors"
     :class="[
-      branched ? 'w-44 shrink-0 py-2' : 'max-w-64 py-1',
+      branched ? 'w-44 shrink-0' : 'max-w-64',
       node.isCurrent
         ? 'border-terra-border bg-terra-soft font-semibold text-terra-text'
         : review.isLoadingPR
@@ -51,11 +57,10 @@ const isOpening = computed(() => {
               : 'bg-ink-faint'
       "
     />
-    <span class="min-w-0" :class="branched ? 'block' : 'flex items-center gap-1.5'">
+    <span class="flex min-w-0 items-center gap-1.5">
       <span class="shrink-0 font-mono">#{{ node.number }}</span>
-      <span v-if="branched && node.isCurrent" class="ml-1 text-[9.5px] uppercase tracking-wide opacity-80">Current PR</span>
-      <span :class="branched ? 'block wrap-anywhere' : 'truncate'">{{ node.title }}</span>
-      <span v-if="!branched && node.isCurrent" class="shrink-0 text-[9.5px] uppercase tracking-wide opacity-80">(this)</span>
+      <span class="truncate">{{ node.title }}</span>
+      <span v-if="node.isCurrent" class="shrink-0 text-[9.5px] uppercase tracking-wide opacity-80">(this)</span>
     </span>
   </button>
 </template>

@@ -1284,9 +1284,13 @@ async function handleRerequestReviewer(reviewer: ReviewerSummary) {
     <!-- Inferred PR Stack Card -->
     <section
       v-if="review.prStack"
-      class="stroll-card overflow-hidden rounded-2xl border border-border bg-canvas-subtle px-5 py-3.5"
+      class="stroll-card overflow-hidden rounded-2xl border border-border bg-canvas-subtle px-5"
+      :class="review.prStack.isBranching ? 'py-2.5' : 'py-3.5'"
     >
-      <div class="flex flex-wrap items-center justify-between gap-2 pb-2.5">
+      <div
+        class="flex flex-wrap items-center justify-between gap-2"
+        :class="review.prStack.isBranching ? 'pb-1.5' : 'pb-2.5'"
+      >
         <div class="flex items-center gap-2">
           <GitBranch class="h-4 w-4 text-terra" />
           <h2 class="text-xs font-semibold uppercase tracking-wider text-ink-muted">
@@ -1313,7 +1317,7 @@ async function handleRerequestReviewer(reviewer: ReviewerSummary) {
         tabindex="0"
         class="overflow-x-auto rounded-lg focus-visible:outline focus-visible:outline-terra"
       >
-        <div class="flex w-max min-w-full items-center justify-center px-1 py-1">
+        <div class="flex w-max min-w-full items-center justify-center px-1">
           <span class="rounded-lg border border-border bg-canvas-inset px-2 py-1 font-mono text-[11px] text-ink-muted">
             {{ review.prStack.rootBaseRef }}
           </span>
