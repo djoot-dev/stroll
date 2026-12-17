@@ -41,7 +41,7 @@ import {
 } from '@/services/inbox'
 import { checkoutKey, localBranchForPR, type CheckoutTarget } from '@/services/localCheckout'
 import { copyToClipboard } from '@/services/native'
-import { annotateInboxStacks } from '@/services/prStack'
+import { annotateInboxStacks, formatInboxStackBadge } from '@/services/prStack'
 import { getReviewDecisionDisplay } from '@/services/reviewDecision'
 import { formatShortcut, isModKey } from '@/services/shortcuts'
 import { loadAllPRProgress } from '@/services/storage'
@@ -1036,11 +1036,11 @@ onBeforeUnmount(() => {
 
                     <!-- Stack badge -->
                     <span
-                      v-if="inboxStacks.get(`${item.owner}/${item.repo}#${item.number}`)"
+                      v-if="inboxStacks.get(prRefKey(item))"
                       class="inline-flex items-center gap-1 rounded-full border border-terra-border/60 bg-terra-soft/60 px-1.5 py-0.5 font-mono text-[10px] font-medium text-terra-text"
-                      :title="`Part of a ${inboxStacks.get(`${item.owner}/${item.repo}#${item.number}`)!.total}-PR stack`"
+                      :title="`Part of a ${inboxStacks.get(prRefKey(item))!.total}-PR stack`"
                     >
-                      stack {{ inboxStacks.get(`${item.owner}/${item.repo}#${item.number}`)!.position }}/{{ inboxStacks.get(`${item.owner}/${item.repo}#${item.number}`)!.total }}
+                      {{ formatInboxStackBadge(inboxStacks.get(prRefKey(item))!) }}
                     </span>
 
                     <!-- Local unsent drafts badge -->

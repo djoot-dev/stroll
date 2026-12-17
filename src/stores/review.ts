@@ -2200,13 +2200,7 @@ export const useReviewStore = defineStore('review', () => {
       }
     }
     if (prStack.value && prStack.value.current.number === pr.value.number) {
-      prStack.value = {
-        ...prStack.value,
-        current: { ...prStack.value.current, title: saved },
-        flatChain: prStack.value.flatChain.map((node) =>
-          node.isCurrent ? { ...node, title: saved } : node,
-        ),
-      }
+      prStack.value.current.title = saved
     }
   }
 

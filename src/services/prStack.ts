@@ -28,7 +28,17 @@ export interface InferredPRStack {
   flatChain: PRStackNode[]
   totalCount: number
   currentPosition: number
+  isBranching: boolean
   baseIsNotDefault: boolean
+}
+
+interface PRStackBadge {
+  position: number | null
+  total: number
+}
+
+export function formatInboxStackBadge({ position, total }: PRStackBadge): string {
+  return position === null ? `stack ${total} PRs` : `stack ${position}/${total}`
 }
 
 function toNode(c: PRStackCandidate, isCurrent: boolean): PRStackNode {
@@ -68,18 +78,6 @@ export function inferPRStack(
       c.repo.toLowerCase() === currentPR.repo.toLowerCase(),
   )
 
-  const byHeadRef = new Map<string, PRStackCandidate>()
-  const byBaseRef = new Map<string, PRStackCandidate[]>()
-  for (const c of sameRepo) {
-    if (c.number === currentPR.number) continue
-    if (!byHeadRef.has(c.headRefName)) {
-      byHeadRef.set(c.headRefName, c)
-    }
-    const list = byBaseRef.get(c.baseRefName) ?? []
-    list.push(c)
-    byBaseRef.set(c.baseRefName, list)
-  }
-
   const currentCandidate: PRStackCandidate = {
     owner: currentPR.owner,
     repo: currentPR.repo,
@@ -95,63 +93,77 @@ export function inferPRStack(
     ciState: currentPR.statusCheckRollup?.state ?? null,
   }
 
-  const visited = new Set<number>([currentPR.number])
+  const byNumber = new Map(sameRepo.map((candidate) => [candidate.number, candidate]))
+  byNumber.set(currentPR.number, currentCandidate)
+  const currentNode = toNode(currentCandidate, true)
+  const nodes = Array.from(byNumber.values())
+    .sort((a, b) => a.number - b.number)
+    .map((candidate) =>
+      candidate.number === currentPR.number ? currentNode : toNode(candidate, false),
+    )
 
-  // Walk downward to ancestors (parent whose headRefName === child's baseRefName)
-  const ancestors: PRStackNode[] = []
-  let cursorBase = currentPR.baseRefName
-  while (cursorBase && cursorBase !== defaultBranchName) {
-    const parent = byHeadRef.get(cursorBase)
-    if (!parent || visited.has(parent.number)) break
-    visited.add(parent.number)
-    ancestors.unshift(toNode(parent, false))
-    cursorBase = parent.baseRefName
+  const byHeadRef = new Map<string, PRStackNode>()
+  const parentByNumber = new Map<number, PRStackNode>()
+  const childrenByNumber = new Map<number, PRStackNode[]>()
+  for (const node of nodes) {
+    if (!byHeadRef.has(node.headRefName)) byHeadRef.set(node.headRefName, node)
+  }
+  for (const node of nodes) {
+    if (!node.baseRefName || node.baseRefName === defaultBranchName) continue
+    const parent = byHeadRef.get(node.baseRefName)
+    if (!parent || parent === node) continue
+    parentByNumber.set(node.number, parent)
+    const children = childrenByNumber.get(parent.number) ?? []
+    children.push(node)
+    childrenByNumber.set(parent.number, children)
   }
 
-  const currentNode = toNode(currentCandidate, true)
+  const ancestors: PRStackNode[] = []
+  const seenAncestors = new Set([currentNode.number])
+  for (
+    let parent = parentByNumber.get(currentNode.number);
+    parent && !seenAncestors.has(parent.number);
+    parent = parentByNumber.get(parent.number)
+  ) {
+    seenAncestors.add(parent.number)
+    ancestors.unshift(parent)
+  }
 
-  // Walk upward to descendants (children whose baseRefName === node's headRefName)
+  const root = ancestors[0] ?? currentNode
+  const flatChain: PRStackNode[] = []
   const descendants: PRStackNode[] = []
-  function attachChildren(node: PRStackNode) {
-    const kids = (byBaseRef.get(node.headRefName) ?? []).sort((a, b) => a.number - b.number)
-    for (const kid of kids) {
+  const visited = new Set<number>()
+  function attachChildren(node: PRStackNode, belowCurrent: boolean) {
+    visited.add(node.number)
+    flatChain.push(node)
+    if (belowCurrent) descendants.push(node)
+    for (const kid of childrenByNumber.get(node.number) ?? []) {
       if (visited.has(kid.number)) continue
-      visited.add(kid.number)
-      const kidNode = toNode(kid, false)
-      node.children.push(kidNode)
-      descendants.push(kidNode)
-      attachChildren(kidNode)
+      node.children.push(kid)
+      attachChildren(kid, belowCurrent || node.isCurrent)
     }
   }
-  attachChildren(currentNode)
-
-  if (ancestors.length === 0 && descendants.length === 0) {
-    return null
-  }
-
-  const flatChain = [...ancestors, currentNode, ...descendants]
-  const rootBaseRef = ancestors[0]?.baseRefName ?? currentPR.baseRefName
+  attachChildren(root, false)
+  if (flatChain.length < 2) return null
 
   return {
-    rootBaseRef,
+    rootBaseRef: root.baseRefName,
     ancestors,
     current: currentNode,
     descendants,
     flatChain,
     totalCount: flatChain.length,
     currentPosition: ancestors.length + 1,
+    isBranching: flatChain.some((node) => node.children.length > 1),
     baseIsNotDefault: currentPR.baseRefName !== defaultBranchName,
   }
 }
 
 /**
- * Computes `position / total` stack badges for PRs in the inbox list when
- * multiple PRs in the same repo form a branch chain.
+ * Computes stack badges from the PRs available in the inbox.
  */
-export function annotateInboxStacks(
-  prs: PRSummary[],
-): Map<string, { position: number; total: number }> {
-  const result = new Map<string, { position: number; total: number }>()
+export function annotateInboxStacks(prs: PRSummary[]): Map<string, PRStackBadge> {
+  const result = new Map<string, PRStackBadge>()
   const byRepo = new Map<string, PRSummary[]>()
 
   for (const pr of prs) {
@@ -199,7 +211,7 @@ export function annotateInboxStacks(
       )
       if (stack && stack.totalCount > 1) {
         result.set(`${pr.owner}/${pr.repo}#${pr.number}`, {
-          position: stack.currentPosition,
+          position: stack.isBranching ? null : stack.currentPosition,
           total: stack.totalCount,
         })
       }

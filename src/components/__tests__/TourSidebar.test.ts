@@ -5,7 +5,8 @@ import ts from 'typescript'
 import * as Vue from 'vue'
 import { createRenderer, defineComponent, nextTick, ssrContextKey } from 'vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { MOCK_PR } from '@/data/mockPR'
+import { MOCK_PR, MOCK_STACK_CANDIDATES } from '@/data/mockPR'
+import { inferPRStack } from '@/services/prStack'
 import { useAuthStore } from '@/stores/auth'
 import { useReviewStore } from '@/stores/review'
 import type { PullRequestData } from '@/types/pr'
@@ -254,6 +255,7 @@ describe('TourSidebar stack navigation', () => {
     review.prStack = {
       rootBaseRef: 'main',
       baseIsNotDefault: true,
+      isBranching: false,
       currentPosition: 2,
       totalCount: 3,
       ancestors: [
@@ -402,6 +404,39 @@ describe('TourSidebar stack navigation', () => {
     app.unmount()
   })
 
+  it('offers both children at a fork without choosing a default next PR', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+
+    const review = useReviewStore()
+    await review.loadMockPR()
+    const children = MOCK_STACK_CANDIDATES.map((node) => ({
+      ...node,
+      baseRefName: MOCK_PR.headRefName,
+    }))
+    review.prStack = inferPRStack(MOCK_PR, children)
+    const open = vi.spyOn(review, 'openStackPR').mockResolvedValue(true)
+
+    const root: MockNode = { type: 'root', props: {}, children: [] }
+    const app = createApp(ClientTourSidebar)
+    app.provide(ssrContextKey, { modules: new Set() })
+    app.use(pinia)
+    app.mount(root)
+    await nextTick()
+
+    const [picker] = findNodes(root, (node) => node.type === 'details')
+    expect(collectText(picker)).toContain('Child PRs (2)')
+    expect(
+      findNodes(root, (node) => String(node.props.title).startsWith('Next in stack:')),
+    ).toHaveLength(0)
+    const options = findNodes(picker, (node) => node.type === 'button')
+    expect(options.map(collectText)).toEqual(children.map((node) => `#${node.number}${node.title}`))
+    await (options[1].props.onClick as () => Promise<void>)()
+    expect(open).toHaveBeenCalledWith(expect.objectContaining({ number: children[1].number }))
+
+    app.unmount()
+  })
+
   it('renders SelectDropdown for commit filtering without native select and calls setCommitFilter on option click', async () => {
     const pinia = createPinia()
     setActivePinia(pinia)
@@ -463,6 +498,7 @@ describe('TourSidebar stack navigation', () => {
     review.prStack = {
       rootBaseRef: 'main',
       baseIsNotDefault: true,
+      isBranching: false,
       currentPosition: 2,
       totalCount: 3,
       ancestors: [
