@@ -192,6 +192,7 @@ export const useReviewStore = defineStore('review', () => {
   const showLoaderModal = ref(false)
   const showFinishModal = ref(false)
   const tourCompleteBannerVisible = ref(false)
+  const tourCompletionSequence = ref(0)
   /** PR commits that touched each file path, loaded lazily per tour step. */
   const fileCommits = ref<Record<string, PRFileCommit[]>>({})
   const fileCommitsLoading = ref<Set<string>>(new Set())
@@ -313,8 +314,9 @@ export const useReviewStore = defineStore('review', () => {
     tourSteps.value.some((s) => !reviewedPaths.value.has(s.file.path)),
   )
 
+  const isTourComplete = computed(() => tourSteps.value.length > 0 && !hasUnreviewedSteps.value)
   const showTourCompleteBanner = computed(
-    () => tourCompleteBannerVisible.value && tourSteps.value.length > 0 && !hasUnreviewedSteps.value,
+    () => tourCompleteBannerVisible.value && isTourComplete.value,
   )
 
   watch(showFinishModal, (open) => {
@@ -622,6 +624,7 @@ export const useReviewStore = defineStore('review', () => {
       customOrderPaths.value = []
       reviewedPaths.value = new Set()
       tourCompleteBannerVisible.value = false
+      tourCompletionSequence.value = 0
       fileFingerprints = new Map(
         data.files.map((file) => [file.path, computeFileFingerprint(file)]),
       )
@@ -1249,7 +1252,7 @@ export const useReviewStore = defineStore('review', () => {
     const activeKey = prKey.value
     const target = path ?? currentStep.value?.file.path
     if (!target) return
-    const wasAllReviewed = tourSteps.value.length > 0 && !hasUnreviewedSteps.value
+    const wasAllReviewed = isTourComplete.value
     const next = new Set(reviewedPaths.value)
     const markingReviewed = !next.has(target)
     if (markingReviewed) {
@@ -1265,17 +1268,18 @@ export const useReviewStore = defineStore('review', () => {
       targetFile.viewerViewedState = markingReviewed ? 'VIEWED' : 'UNVIEWED'
     }
 
-    const isNowAllReviewed =
-      tourSteps.value.length > 0 && tourSteps.value.every((s) => next.has(s.file.path))
-    if (markingReviewed && !wasAllReviewed && isNowAllReviewed) {
+    const isNowAllReviewed = isTourComplete.value
+    const justCompletedTour = markingReviewed && !wasAllReviewed && isNowAllReviewed
+    if (justCompletedTour) {
       tourCompleteBannerVisible.value = true
+      tourCompletionSequence.value += 1
     } else if (!isNowAllReviewed) {
       tourCompleteBannerVisible.value = false
     }
 
     const settings = useSettingsStore()
     const toast = useToastStore()
-    if (markingReviewed && !wasAllReviewed && isNowAllReviewed) {
+    if (justCompletedTour) {
       toast.show('All files reviewed! Ready to finish.', {
         tone: 'pine',
         durationMs: 4500,
@@ -2475,7 +2479,9 @@ export const useReviewStore = defineStore('review', () => {
     reviewedCount,
     progressPercent,
     hasUnreviewedSteps,
+    isTourComplete,
     showTourCompleteBanner,
+    tourCompletionSequence,
     dismissTourCompleteBanner,
     openFinishReview,
     init,

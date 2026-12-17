@@ -19,8 +19,8 @@ import {
 } from '@lucide/vue'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import SelectDropdown from '@/components/SelectDropdown.vue'
-import StrollSteppingTrail from '@/components/StrollSteppingTrail.vue'
 import TourStepItem from '@/components/TourStepItem.vue'
+import { useTourCompletionMotion } from '@/composables/useTourCompletionMotion'
 import { getOverviewConversationCounts } from '@/services/conversation'
 import { LAYER_META } from '@/services/readingOrder'
 import type { PRStackCandidate } from '@/services/prStack'
@@ -314,6 +314,12 @@ const isSteppingStoneTrailMode = computed(
   () => review.tourSteps.length > 0 && review.tourSteps.length <= STEPPING_STONE_LIMIT,
 )
 
+const playCompletionMotion = useTourCompletionMotion(() =>
+  review.sidebarOpen && review.pr && review.tourSteps.length > 0
+    ? `${review.prKey}:${isSteppingStoneTrailMode.value ? 'stones' : 'layers'}`
+    : null,
+)
+
 const trailLayerSegments = computed<TrailLayerSegment[]>(() => {
   const segments: TrailLayerSegment[] = []
   for (const step of review.tourSteps) {
@@ -492,21 +498,18 @@ function handleHideGenerated() {
           <div class="flex items-center justify-between gap-2 text-[11px] text-ink-muted">
             <span
               class="shrink-0 whitespace-nowrap tabular-nums"
-              :class="
-                review.tourSteps.length > 0 && review.reviewedCount === review.tourSteps.length
-                  ? 'font-semibold text-pine-text'
-                  : ''
-              "
+              :class="{ 'font-semibold text-pine-text': review.isTourComplete }"
             >
               {{ review.reviewedCount }} / {{ review.tourSteps.length }} reviewed
             </span>
             <span
-              v-if="review.tourSteps.length > 0 && review.reviewedCount === review.tourSteps.length"
-              class="animate-check-pop inline-flex shrink-0 items-center gap-1 rounded-full border border-pine-border bg-pine-soft px-1.5 py-0.2 text-[10px] font-semibold text-pine-text"
+              v-if="review.isTourComplete"
+              class="inline-flex shrink-0 items-center gap-1 rounded-full border border-pine-border bg-pine-soft px-1.5 py-0.2 text-[10px] font-semibold text-pine-text"
+              :class="{ 'animate-pop-in': playCompletionMotion }"
               title="All files in this tour have been reviewed!"
             >
-              <StrollSteppingTrail variant="footprint" class="h-2.5 w-2.5" />
-              <span>All reviewed</span>
+              <Sparkles aria-hidden="true" class="h-2.5 w-2.5" />
+              <span>All steps reviewed</span>
             </span>
             <span
               v-else-if="remainingEstimate"
@@ -531,6 +534,9 @@ function handleHideGenerated() {
             v-else-if="isSteppingStoneTrailMode"
             data-testid="tour-progress-stones"
             class="relative flex items-center justify-between px-0.5 py-1"
+            :class="{ 'animate-tour-trail-pulse': playCompletionMotion }"
+            @animationend.self="playCompletionMotion = false"
+            @animationcancel.self="playCompletionMotion = false"
           >
             <div
               class="pointer-events-none absolute right-1.5 left-1.5 top-1/2 h-0.5 -translate-y-1/2 overflow-hidden rounded-full bg-border"
@@ -538,7 +544,7 @@ function handleHideGenerated() {
               <div
                 class="h-full rounded-full transition-all duration-300"
                 :class="
-                  review.reviewedCount === review.tourSteps.length
+                  review.isTourComplete
                     ? 'bg-pine/80'
                     : 'bg-terra/65'
                 "
@@ -564,7 +570,10 @@ function handleHideGenerated() {
           <div
             v-else
             data-testid="tour-progress-layers"
-            class="flex items-center gap-1.5 px-0.5 py-1"
+            class="relative flex items-center gap-1.5 px-0.5 py-1"
+            :class="{ 'animate-tour-trail-pulse': playCompletionMotion }"
+            @animationend.self="playCompletionMotion = false"
+            @animationcancel.self="playCompletionMotion = false"
           >
             <button
               v-for="seg in trailLayerSegments"
@@ -1019,7 +1028,7 @@ function handleHideGenerated() {
             <div
               class="w-full rounded-full transition-all duration-300 ease-out"
               :class="
-                review.tourSteps.length > 0 && review.reviewedCount === review.tourSteps.length
+                review.isTourComplete
                   ? 'bg-pine/80'
                   : 'bg-terra/75'
               "
