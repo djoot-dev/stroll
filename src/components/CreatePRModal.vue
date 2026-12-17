@@ -25,6 +25,7 @@ import { computed, nextTick, ref, watch } from 'vue'
 import LabelPicker from '@/components/LabelPicker.vue'
 import MarkdownEditor from '@/components/MarkdownEditor.vue'
 import ReviewerPicker from '@/components/ReviewerPicker.vue'
+import SelectDropdown from '@/components/SelectDropdown.vue'
 import {
   addPullRequestLabels,
   createPullRequest,
@@ -144,6 +145,14 @@ const availableBaseBranches = computed(() => {
     return a.localeCompare(b)
   })
 })
+
+const baseBranchOptions = computed(() =>
+  availableBaseBranches.value.map((b) => ({ value: b, label: b })),
+)
+
+const repoOptions = computed(() =>
+  linkedRepoEntries.value.map((entry) => ({ value: entry.ownerRepo, label: entry.ownerRepo })),
+)
 
 const existingOpenPR = computed<RepoOpenPRRef | null>(() => {
   const head = branchInfo.value?.headBranch
@@ -324,7 +333,8 @@ function closeModal() {
   review.closeCreatePRModal()
 }
 
-async function handleRepoChange() {
+async function handleRepoChange(nextRepo: string) {
+  selectedRepoKey.value = nextRepo
   resetModalState()
   await inspectSelectedRepo(null, true)
 }
@@ -621,18 +631,21 @@ async function handleSubmit() {
             <GitPullRequest class="h-4 w-4 shrink-0 text-terra" />
             <h2 class="text-sm font-semibold text-ink">New Pull Request</h2>
 
-            <select
+            <SelectDropdown
               v-if="linkedRepoEntries.length > 1"
-              v-model="selectedRepoKey"
+              :model-value="selectedRepoKey"
+              :options="repoOptions"
+              ariaLabel="Select repository"
+              size="xs"
+              align="left"
+              searchable
+              search-placeholder="Find repository…"
+              empty-text="No matching repositories"
+              label-class="font-mono"
+              menu-class="w-64"
               :disabled="isSubmitting || isLoadingBranch"
-              aria-label="Select repository"
-              class="rounded-lg border border-border bg-canvas-inset px-2 py-0.5 font-mono text-xs text-ink focus:border-terra focus:outline-none"
-              @change="handleRepoChange"
-            >
-              <option v-for="entry in linkedRepoEntries" :key="entry.ownerRepo" :value="entry.ownerRepo">
-                {{ entry.ownerRepo }}
-              </option>
-            </select>
+              @update:model-value="handleRepoChange"
+            />
             <span
               v-else-if="selectedRepoKey"
               class="truncate rounded-md border border-border-muted bg-canvas-inset px-2 py-0.5 font-mono text-[11px] text-ink-secondary"
@@ -759,17 +772,24 @@ async function handleSubmit() {
             <div class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-canvas-inset px-3.5 py-2">
               <div class="flex flex-wrap items-center gap-2 text-xs">
                 <span class="text-[11px] font-medium text-ink-muted">base:</span>
-                <select
-                  :value="baseBranch"
+                <SelectDropdown
+                  :model-value="baseBranch"
+                  :options="baseBranchOptions"
+                  ariaLabel="Base branch"
+                  size="xs"
+                  align="left"
+                  searchable
+                  search-placeholder="Find branch…"
+                  empty-text="No matching branches"
+                  label-class="font-mono"
+                  menu-class="w-64"
                   :disabled="isSubmitting || isLoadingBranch"
-                  aria-label="Base branch"
-                  class="rounded-lg border border-border bg-canvas-subtle px-2 py-0.5 font-mono text-xs text-ink focus:border-terra focus:outline-none"
-                  @change="handleBaseBranchChange(($event.target as HTMLSelectElement).value)"
+                  @update:model-value="handleBaseBranchChange"
                 >
-                  <option v-for="b in availableBaseBranches" :key="b" :value="b">
-                    {{ b }}
-                  </option>
-                </select>
+                  <template #leading>
+                    <GitBranch class="h-3 w-3 shrink-0 text-ink-muted" />
+                  </template>
+                </SelectDropdown>
 
                 <ArrowLeft class="h-3.5 w-3.5 text-ink-faint" />
 
