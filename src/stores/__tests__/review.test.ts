@@ -670,6 +670,285 @@ describe('useReviewStore refreshCurrentPR and PR overview comments', () => {
 
     expect(store.prStack).toBeNull()
   })
+
+  it('persists repo stack cache across restarts and revalidates stale entries silently', async () => {
+    const storage = createMemoryStorage()
+    vi.stubGlobal('localStorage', storage)
+
+    const auth = useAuthStore()
+    auth.pat = 'ghp_test_token'
+
+    const pr1 = makePR({
+      id: 'pr_s1',
+      owner: 'acme',
+      repo: 'stroll',
+      number: 101,
+      baseRefName: 'main',
+      headRefName: 'feat/part-1',
+      isMock: false,
+    })
+    const pr2 = makePR({
+      id: 'pr_s2',
+      owner: 'acme',
+      repo: 'stroll',
+      number: 102,
+      baseRefName: 'feat/part-1',
+      headRefName: 'feat/part-2',
+      isMock: false,
+    })
+    const stackPRs = [
+      {
+        owner: 'acme',
+        repo: 'stroll',
+        number: 101,
+        title: 'Part 1',
+        url: 'https://github.com/acme/stroll/pull/101',
+        state: 'OPEN' as const,
+        isDraft: false,
+        baseRefName: 'main',
+        headRefName: 'feat/part-1',
+        isCrossRepository: false,
+        reviewDecision: null,
+        ciState: null,
+      },
+      {
+        owner: 'acme',
+        repo: 'stroll',
+        number: 102,
+        title: 'Part 2',
+        url: 'https://github.com/acme/stroll/pull/102',
+        state: 'OPEN' as const,
+        isDraft: false,
+        baseRefName: 'feat/part-1',
+        headRefName: 'feat/part-2',
+        isCrossRepository: false,
+        reviewDecision: null,
+        ciState: null,
+      },
+    ]
+
+    fetchPullRequestMock.mockResolvedValueOnce(pr2)
+    fetchOpenRepoPRsForStackMock.mockResolvedValueOnce({
+      defaultBranch: 'main',
+      prs: stackPRs,
+    })
+
+    const store1 = useReviewStore()
+    await store1.init()
+    await store1.loadPRByRepo('acme', 'stroll', 102)
+    await new Promise((r) => setTimeout(r, 0))
+
+    expect(store1.prStack?.totalCount).toBe(2)
+    expect(store1.prStack?.currentPosition).toBe(2)
+    expect(fetchOpenRepoPRsForStackMock).toHaveBeenCalledTimes(1)
+
+    // Simulate an app restart with a fresh Pinia instance using the same persisted storage
+    setActivePinia(createPinia())
+    const freshAuth = useAuthStore()
+    freshAuth.pat = 'ghp_test_token'
+    const freshStore = useReviewStore()
+    await freshStore.init()
+
+    fetchPullRequestMock.mockResolvedValueOnce(pr1)
+    await freshStore.loadPRByRepo('acme', 'stroll', 101)
+    await Promise.resolve()
+
+    // Served straight from persisted cache without another network call
+    expect(freshStore.prStack?.totalCount).toBe(2)
+    expect(freshStore.prStack?.currentPosition).toBe(1)
+    expect(fetchOpenRepoPRsForStackMock).toHaveBeenCalledTimes(1)
+
+    // Age the persisted entry past the 60s TTL to verify stale-while-revalidate
+    const raw = JSON.parse(storage.getItem('stroll_repo_pr_stacks')!)
+    raw['acme/stroll'].fetchedAt = Date.now() - 120_000
+    storage.setItem('stroll_repo_pr_stacks', JSON.stringify(raw))
+
+    setActivePinia(createPinia())
+    const swrAuth = useAuthStore()
+    swrAuth.pat = 'ghp_test_token'
+    const swrStore = useReviewStore()
+    await swrStore.init()
+
+    let resolveRefresh!: (val: { defaultBranch: string; prs: any[] }) => void
+    fetchOpenRepoPRsForStackMock.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveRefresh = resolve
+      }),
+    )
+    fetchPullRequestMock.mockResolvedValueOnce(pr2)
+
+    await swrStore.loadPRByRepo('acme', 'stroll', 102)
+    await Promise.resolve()
+
+    // Stale stack stays visible immediately (no pop-out, no skeleton) while refreshing in background
+    expect(swrStore.prStack?.totalCount).toBe(2)
+    expect(swrStore.showPRStackSkeleton).toBe(false)
+    expect(swrStore.isLoadingPRStack).toBe(true)
+
+    resolveRefresh({
+      defaultBranch: 'main',
+      prs: [
+        ...stackPRs,
+        {
+          owner: 'acme',
+          repo: 'stroll',
+          number: 103,
+          title: 'Part 3',
+          url: 'https://github.com/acme/stroll/pull/103',
+          state: 'OPEN' as const,
+          isDraft: false,
+          baseRefName: 'feat/part-2',
+          headRefName: 'feat/part-3',
+          isCrossRepository: false,
+          reviewDecision: null,
+          ciState: null,
+        },
+      ],
+    })
+    await new Promise((r) => setTimeout(r, 0))
+
+    expect(swrStore.prStack?.totalCount).toBe(3)
+    expect(swrStore.isLoadingPRStack).toBe(false)
+  })
+
+  it('seeds stack from inbox PRs on cold miss and gates skeleton on non-default base branch', async () => {
+    const auth = useAuthStore()
+    auth.pat = 'ghp_test_token'
+
+    const store = useReviewStore()
+    await store.init()
+
+    // 1. Cold miss on a PR targeting a non-default branch -> shows skeleton while loading
+    let resolveChildFetch!: (val: { defaultBranch: string; prs: any[] }) => void
+    fetchOpenRepoPRsForStackMock.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveChildFetch = resolve
+      }),
+    )
+    fetchPullRequestMock.mockResolvedValueOnce(
+      makePR({
+        id: 'pr_child_cold',
+        owner: 'cold',
+        repo: 'alpha',
+        number: 20,
+        baseRefName: 'feat/parent',
+        headRefName: 'feat/child',
+        isMock: false,
+      }),
+    )
+
+    await store.loadPRByRepo('cold', 'alpha', 20)
+    await Promise.resolve()
+
+    expect(store.prStack).toBeNull()
+    expect(store.isLoadingPRStack).toBe(true)
+    expect(store.showPRStackSkeleton).toBe(true)
+
+    resolveChildFetch({ defaultBranch: 'main', prs: [] })
+    await new Promise((r) => setTimeout(r, 0))
+    expect(store.isLoadingPRStack).toBe(false)
+    expect(store.showPRStackSkeleton).toBe(false)
+
+    // 2. Cold miss on a PR targeting main -> does NOT show skeleton
+    let resolveMainFetch!: (val: { defaultBranch: string; prs: any[] }) => void
+    fetchOpenRepoPRsForStackMock.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveMainFetch = resolve
+      }),
+    )
+    fetchPullRequestMock.mockResolvedValueOnce(
+      makePR({
+        id: 'pr_main_cold',
+        owner: 'cold',
+        repo: 'beta',
+        number: 21,
+        baseRefName: 'main',
+        headRefName: 'feat/standalone',
+        isMock: false,
+      }),
+    )
+
+    await store.loadPRByRepo('cold', 'beta', 21)
+    await Promise.resolve()
+
+    expect(store.isLoadingPRStack).toBe(true)
+    expect(store.showPRStackSkeleton).toBe(false)
+
+    resolveMainFetch({ defaultBranch: 'main', prs: [] })
+    await new Promise((r) => setTimeout(r, 0))
+
+    // 3. Cold miss when inbox already contains stack siblings -> seeded immediately, no skeleton
+    auth.requestedPRs = [
+      {
+        id: 'inbox_1',
+        owner: 'cold',
+        repo: 'gamma',
+        number: 30,
+        title: 'Gamma root',
+        url: 'https://github.com/cold/gamma/pull/30',
+        author: { login: 'alice', avatarUrl: '' },
+        updatedAt: '2026-01-01T00:00:00Z',
+        additions: 10,
+        deletions: 2,
+        changedFiles: 1,
+        isDraft: false,
+        reviewDecision: null,
+        ciState: null,
+        totalCommentsCount: 0,
+        baseRefName: 'main',
+        headRefName: 'feat/gamma-1',
+        isCrossRepository: false,
+      },
+      {
+        id: 'inbox_2',
+        owner: 'cold',
+        repo: 'gamma',
+        number: 31,
+        title: 'Gamma child',
+        url: 'https://github.com/cold/gamma/pull/31',
+        author: { login: 'alice', avatarUrl: '' },
+        updatedAt: '2026-01-01T00:00:00Z',
+        additions: 10,
+        deletions: 2,
+        changedFiles: 1,
+        isDraft: false,
+        reviewDecision: null,
+        ciState: null,
+        totalCommentsCount: 0,
+        baseRefName: 'feat/gamma-1',
+        headRefName: 'feat/gamma-2',
+        isCrossRepository: false,
+      },
+    ]
+
+    let resolveGammaFetch!: (val: { defaultBranch: string; prs: any[] }) => void
+    fetchOpenRepoPRsForStackMock.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveGammaFetch = resolve
+      }),
+    )
+    fetchPullRequestMock.mockResolvedValueOnce(
+      makePR({
+        id: 'pr_gamma_child',
+        owner: 'cold',
+        repo: 'gamma',
+        number: 31,
+        baseRefName: 'feat/gamma-1',
+        headRefName: 'feat/gamma-2',
+        isMock: false,
+      }),
+    )
+
+    await store.loadPRByRepo('cold', 'gamma', 31)
+    await Promise.resolve()
+
+    expect(store.prStack?.totalCount).toBe(2)
+    expect(store.prStack?.currentPosition).toBe(2)
+    expect(store.showPRStackSkeleton).toBe(false)
+
+    resolveGammaFetch({ defaultBranch: 'main', prs: [] })
+    await new Promise((r) => setTimeout(r, 0))
+  })
 })
 
 describe('useReviewStore per-file commits', () => {

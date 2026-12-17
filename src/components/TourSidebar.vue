@@ -703,113 +703,133 @@ function handleHideGenerated() {
         </button>
 
         <div
-          v-if="review.prStack"
-          class="relative flex flex-col gap-1 rounded-lg border border-border-muted bg-canvas px-2.5 py-1.5 text-[10.5px] text-ink-muted"
+          v-if="review.prStack || review.showPRStackSkeleton"
+          class="animate-stack-reveal relative flex flex-col gap-1 rounded-lg border border-border-muted bg-canvas px-2.5 py-1.5 text-[10.5px] text-ink-muted"
+          :aria-busy="review.showPRStackSkeleton ? 'true' : undefined"
+          :aria-label="review.showPRStackSkeleton ? 'Loading PR stack' : undefined"
         >
-          <div class="flex items-center justify-between gap-2">
-            <span class="truncate" :title="`PR stack ${stackLabel} (base: ${review.pr?.baseRefName})`">
-              Stack <strong class="font-mono text-ink">{{ stackLabel }}</strong>
-            </span>
-            <div class="flex shrink-0 items-center gap-1">
-              <button
-                v-if="prevStackNode"
-                type="button"
-                :disabled="review.isLoadingPR"
-                :aria-busy="isOpeningStackNode(prevStackNode)"
-                :title="`Previous in stack: #${prevStackNode.number} — ${prevStackNode.title}`"
-                class="inline-flex items-center gap-1 rounded border border-border bg-canvas-subtle px-1.5 py-0.5 font-mono text-[10px] text-ink-secondary transition-all active:scale-[0.96]"
-                :class="
-                  review.isLoadingPR
-                    ? 'cursor-not-allowed opacity-60'
-                    : 'hover:border-terra-border hover:text-terra-text'
-                "
-                @mouseenter="hoveredStackNode = prevStackNode"
-                @mouseleave="hoveredStackNode = null"
-                @focus="hoveredStackNode = prevStackNode"
-                @blur="hoveredStackNode = null"
-                @click="review.openStackPR(prevStackNode)"
+            <template v-if="review.prStack">
+              <div class="flex items-center justify-between gap-2">
+                <span class="truncate" :title="`PR stack ${stackLabel} (base: ${review.pr?.baseRefName})`">
+                  Stack <strong class="font-mono text-ink">{{ stackLabel }}</strong>
+                </span>
+                <div class="flex shrink-0 items-center gap-1">
+                  <button
+                    v-if="prevStackNode"
+                    type="button"
+                    :disabled="review.isLoadingPR"
+                    :aria-busy="isOpeningStackNode(prevStackNode)"
+                    :title="`Previous in stack: #${prevStackNode.number} — ${prevStackNode.title}`"
+                    class="inline-flex items-center gap-1 rounded border border-border bg-canvas-subtle px-1.5 py-0.5 font-mono text-[10px] text-ink-secondary transition-all active:scale-[0.96]"
+                    :class="
+                      review.isLoadingPR
+                        ? 'cursor-not-allowed opacity-60'
+                        : 'hover:border-terra-border hover:text-terra-text'
+                    "
+                    @mouseenter="hoveredStackNode = prevStackNode"
+                    @mouseleave="hoveredStackNode = null"
+                    @focus="hoveredStackNode = prevStackNode"
+                    @blur="hoveredStackNode = null"
+                    @click="review.openStackPR(prevStackNode)"
+                  >
+                    <Loader2 v-if="isOpeningStackNode(prevStackNode)" class="h-2.5 w-2.5 animate-spin" />
+                    <span>↑ #{{ prevStackNode.number }}</span>
+                  </button>
+                  <button
+                    v-if="nextStackNode && review.prStack.current.children.length < 2"
+                    type="button"
+                    :disabled="review.isLoadingPR"
+                    :aria-busy="isOpeningStackNode(nextStackNode)"
+                    :title="`Next in stack: #${nextStackNode.number} — ${nextStackNode.title}`"
+                    class="inline-flex items-center gap-1 rounded border border-border bg-canvas-subtle px-1.5 py-0.5 font-mono text-[10px] text-ink-secondary transition-all active:scale-[0.96]"
+                    :class="
+                      review.isLoadingPR
+                        ? 'cursor-not-allowed opacity-60'
+                        : 'hover:border-terra-border hover:text-terra-text'
+                    "
+                    @mouseenter="hoveredStackNode = nextStackNode"
+                    @mouseleave="hoveredStackNode = null"
+                    @focus="hoveredStackNode = nextStackNode"
+                    @blur="hoveredStackNode = null"
+                    @click="review.openStackPR(nextStackNode)"
+                  >
+                    <Loader2 v-if="isOpeningStackNode(nextStackNode)" class="h-2.5 w-2.5 animate-spin" />
+                    <span>↓ #{{ nextStackNode.number }}</span>
+                  </button>
+                </div>
+              </div>
+              <details
+                v-if="review.prStack.current.children.length > 1"
+                :key="review.prStack.current.number"
+                class="group"
               >
-                <Loader2 v-if="isOpeningStackNode(prevStackNode)" class="h-2.5 w-2.5 animate-spin" />
-                <span>↑ #{{ prevStackNode.number }}</span>
-              </button>
-              <button
-                v-if="nextStackNode && review.prStack.current.children.length < 2"
-                type="button"
-                :disabled="review.isLoadingPR"
-                :aria-busy="isOpeningStackNode(nextStackNode)"
-                :title="`Next in stack: #${nextStackNode.number} — ${nextStackNode.title}`"
-                class="inline-flex items-center gap-1 rounded border border-border bg-canvas-subtle px-1.5 py-0.5 font-mono text-[10px] text-ink-secondary transition-all active:scale-[0.96]"
-                :class="
-                  review.isLoadingPR
-                    ? 'cursor-not-allowed opacity-60'
-                    : 'hover:border-terra-border hover:text-terra-text'
-                "
-                @mouseenter="hoveredStackNode = nextStackNode"
-                @mouseleave="hoveredStackNode = null"
-                @focus="hoveredStackNode = nextStackNode"
-                @blur="hoveredStackNode = null"
-                @click="review.openStackPR(nextStackNode)"
+                <summary class="flex w-fit cursor-pointer list-none items-center gap-1 rounded border border-border bg-canvas-subtle px-1.5 py-0.5 text-ink-secondary hover:border-terra-border focus-visible:outline focus-visible:outline-terra">
+                  <ChevronDown class="h-3 w-3 shrink-0 transition-transform group-open:rotate-180" aria-hidden="true" />
+                  Child PRs ({{ review.prStack.current.children.length }})
+                </summary>
+                <ul role="list" class="mt-1 space-y-0.5">
+                  <li v-for="child in review.prStack.current.children" :key="child.number">
+                    <button
+                      type="button"
+                      :disabled="review.isLoadingPR"
+                      :aria-busy="isOpeningStackNode(child)"
+                      :title="`Open #${child.number}: ${child.title}`"
+                      class="flex w-full items-center gap-1.5 rounded px-1.5 py-1 text-left text-ink-secondary hover:bg-canvas-elevated disabled:opacity-60"
+                      @click="review.openStackPR(child)"
+                    >
+                      <Loader2 v-if="isOpeningStackNode(child)" class="h-2.5 w-2.5 shrink-0 animate-spin" />
+                      <span class="shrink-0 font-mono">#{{ child.number }}</span>
+                      <span class="truncate">{{ child.title }}</span>
+                    </button>
+                  </li>
+                </ul>
+              </details>
+              <div
+                v-if="review.prStack.baseIsNotDefault"
+                class="min-w-0 truncate"
+                :title="`Base branch: ${review.pr?.baseRefName}`"
               >
-                <Loader2 v-if="isOpeningStackNode(nextStackNode)" class="h-2.5 w-2.5 animate-spin" />
-                <span>↓ #{{ nextStackNode.number }}</span>
-              </button>
-            </div>
-          </div>
-          <details
-            v-if="review.prStack.current.children.length > 1"
-            :key="review.prStack.current.number"
-            class="group"
-          >
-            <summary class="flex w-fit cursor-pointer list-none items-center gap-1 rounded border border-border bg-canvas-subtle px-1.5 py-0.5 text-ink-secondary hover:border-terra-border focus-visible:outline focus-visible:outline-terra">
-              <ChevronDown class="h-3 w-3 shrink-0 transition-transform group-open:rotate-180" aria-hidden="true" />
-              Child PRs ({{ review.prStack.current.children.length }})
-            </summary>
-            <ul role="list" class="mt-1 space-y-0.5">
-              <li v-for="child in review.prStack.current.children" :key="child.number">
-                <button
-                  type="button"
-                  :disabled="review.isLoadingPR"
-                  :aria-busy="isOpeningStackNode(child)"
-                  :title="`Open #${child.number}: ${child.title}`"
-                  class="flex w-full items-center gap-1.5 rounded px-1.5 py-1 text-left text-ink-secondary hover:bg-canvas-elevated disabled:opacity-60"
-                  @click="review.openStackPR(child)"
-                >
-                  <Loader2 v-if="isOpeningStackNode(child)" class="h-2.5 w-2.5 shrink-0 animate-spin" />
-                  <span class="shrink-0 font-mono">#{{ child.number }}</span>
-                  <span class="truncate">{{ child.title }}</span>
-                </button>
-              </li>
-            </ul>
-          </details>
-          <div
-            v-if="review.prStack.baseIsNotDefault"
-            class="min-w-0 truncate"
-            :title="`Base branch: ${review.pr?.baseRefName}`"
-          >
-            vs <code class="font-mono text-ink-secondary">{{ review.pr?.baseRefName }}</code>
-          </div>
-          <div
-            v-if="hoveredStackNode"
-            role="tooltip"
-            class="animate-pop-in stroll-elevated absolute top-full right-0 left-0 z-30 mt-1 space-y-1 rounded-xl border border-border bg-canvas-subtle p-2.5 text-[11px] shadow-md"
-          >
-            <div class="flex items-center justify-between gap-2">
-              <span class="font-mono font-semibold text-terra-text">#{{ hoveredStackNode.number }}</span>
-              <span
-                class="rounded border px-1.5 py-0.2 font-mono text-[9.5px]"
-                :class="
-                  hoveredStackNode.isDraft
-                    ? 'border-border bg-canvas-elevated text-ink-muted'
-                    : 'border-pine-border bg-pine-soft text-pine-text'
-                "
+                vs <code class="font-mono text-ink-secondary">{{ review.pr?.baseRefName }}</code>
+              </div>
+              <div
+                v-if="hoveredStackNode"
+                role="tooltip"
+                class="animate-pop-in stroll-elevated absolute top-full right-0 left-0 z-30 mt-1 space-y-1 rounded-xl border border-border bg-canvas-subtle p-2.5 text-[11px] shadow-md"
               >
-                {{ hoveredStackNode.isDraft ? 'Draft' : 'Open' }}
-              </span>
-            </div>
-            <p class="line-clamp-2 font-medium leading-snug text-ink">{{ hoveredStackNode.title }}</p>
-            <p class="truncate font-mono text-[10px] text-ink-faint">{{ hoveredStackNode.headRefName }}</p>
+                <div class="flex items-center justify-between gap-2">
+                  <span class="font-mono font-semibold text-terra-text">#{{ hoveredStackNode.number }}</span>
+                  <span
+                    class="rounded border px-1.5 py-0.2 font-mono text-[9.5px]"
+                    :class="
+                      hoveredStackNode.isDraft
+                        ? 'border-border bg-canvas-elevated text-ink-muted'
+                        : 'border-pine-border bg-pine-soft text-pine-text'
+                    "
+                  >
+                    {{ hoveredStackNode.isDraft ? 'Draft' : 'Open' }}
+                  </span>
+                </div>
+                <p class="line-clamp-2 font-medium leading-snug text-ink">{{ hoveredStackNode.title }}</p>
+                <p class="truncate font-mono text-[10px] text-ink-faint">{{ hoveredStackNode.headRefName }}</p>
+              </div>
+            </template>
+            <template v-else>
+              <div class="flex items-center justify-between gap-2" data-testid="sidebar-stack-skeleton">
+                <span class="inline-flex items-center gap-1.5">
+                  <span>Stack</span>
+                  <span class="inline-block h-3 w-7 animate-pulse rounded bg-canvas-elevated" />
+                </span>
+                <span class="inline-block h-[18px] w-11 animate-pulse rounded border border-border-muted bg-canvas-subtle" />
+              </div>
+              <div
+                v-if="review.pr?.baseRefName"
+                class="min-w-0 truncate"
+                :title="`Base branch: ${review.pr.baseRefName}`"
+              >
+                vs <code class="font-mono text-ink-secondary">{{ review.pr.baseRefName }}</code>
+              </div>
+            </template>
           </div>
-        </div>
         <div
           v-if="review.prStack && review.prError"
           role="alert"
