@@ -25,7 +25,7 @@ import {
   getLocalProgressDisplay,
   prRefKey,
 } from '@/services/inbox'
-import { annotateInboxStacks } from '@/services/prStack'
+import { annotateInboxStacks, formatInboxStackBadge } from '@/services/prStack'
 import { getReviewDecisionDisplay } from '@/services/reviewDecision'
 import { loadAllPRProgress } from '@/services/storage'
 import { PR_FILTER_OPTIONS, useAuthStore } from '@/stores/auth'
@@ -341,7 +341,7 @@ function handleConnectGitHub() {
               class="inline-flex items-center gap-1 rounded-full border border-terra-border/60 bg-terra-soft/60 px-1.5 py-0.5 font-mono text-[10px] font-medium text-terra-text"
               :title="`Part of a ${inboxStacks.get(prRefKey(pr))!.total}-PR stack`"
             >
-              stack {{ inboxStacks.get(prRefKey(pr))!.position }}/{{ inboxStacks.get(prRefKey(pr))!.total }}
+              {{ formatInboxStackBadge(inboxStacks.get(prRefKey(pr))!) }}
             </span>
           </div>
 

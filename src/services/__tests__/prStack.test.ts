@@ -45,6 +45,27 @@ describe('inferPRStack', () => {
     expect(stack?.baseIsNotDefault).toBe(true)
   })
 
+  it('retains the same fork and its nested child from either sibling or the shared parent', () => {
+    const parent = makeCandidate({ number: 10, headRefName: 'shared' })
+    const left = makeCandidate({ number: 20, baseRefName: 'shared', headRefName: 'left' })
+    const right = makeCandidate({ number: 30, baseRefName: 'shared', headRefName: 'right' })
+    const nested = makeCandidate({ number: 40, baseRefName: 'left', headRefName: 'nested' })
+    const unrelated = makeCandidate({ number: 50, headRefName: 'unrelated' })
+
+    for (const current of [parent, left, right]) {
+      const stack = inferPRStack(
+        { ...current, statusCheckRollup: null },
+        [nested, right, unrelated, left, parent],
+      )!
+      expect(stack.flatChain.map((node) => [node.number, node.children.map((kid) => kid.number)]))
+        .toEqual([[10, [20, 30]], [20, [40]], [40, []], [30, []]])
+      expect(stack.isBranching).toBe(true)
+      expect(stack.totalCount).toBe(4)
+      expect(stack.flatChain.filter((node) => node.isCurrent)).toEqual([stack.current])
+      expect(stack.current.number).toBe(current.number)
+    }
+  })
+
   it('guards against branch cycles without infinite looping', () => {
     const p1 = makeCandidate({ number: 1, baseRefName: 'b', headRefName: 'a' })
     const p2 = makeCandidate({ number: 2, baseRefName: 'a', headRefName: 'b' })
@@ -52,7 +73,7 @@ describe('inferPRStack', () => {
     expect(stack?.flatChain.map((n) => n.number)).toEqual([2, 1])
   })
 
-  it('annotates inbox PRs belonging to a stack', () => {
+  it('annotates inbox stack sizes but omits positions for forks', () => {
     const baseSummary = (num: number, baseRefName: string, headRefName: string): PRSummary => ({
       id: `id-${num}`,
       owner: 'acme',
@@ -83,5 +104,16 @@ describe('inferPRStack', () => {
     expect(map.get('acme/stroll#1')).toEqual({ position: 1, total: 2 })
     expect(map.get('acme/stroll#2')).toEqual({ position: 2, total: 2 })
     expect(map.has('acme/stroll#3')).toBe(false)
+
+    const branched = annotateInboxStacks([
+      baseSummary(1, 'main', 'part-1'),
+      baseSummary(2, 'part-1', 'part-2'),
+      baseSummary(3, 'part-1', 'part-3'),
+    ])
+    expect([...branched.values()]).toEqual([
+      { position: null, total: 3 },
+      { position: null, total: 3 },
+      { position: null, total: 3 },
+    ])
   })
 })

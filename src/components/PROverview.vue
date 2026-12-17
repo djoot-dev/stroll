@@ -48,7 +48,6 @@ import {
 } from '@/services/markdown'
 import { openExternalUrl } from '@/services/native'
 import { mergeGate } from '@/services/mergeGate'
-import type { PRStackCandidate } from '@/services/prStack'
 import { appendQuoteToDraft, getCommentQuoteText } from '@/services/quoteReply'
 import { getReviewDecisionDisplay } from '@/services/reviewDecision'
 import { computeRemainingReviewEstimate } from '@/services/reviewEstimate'
@@ -70,14 +69,9 @@ import LabelPicker from './LabelPicker.vue'
 import MarkdownContent from './MarkdownContent.vue'
 import MarkdownEditor from './MarkdownEditor.vue'
 import ReactionBar from './ReactionBar.vue'
+import PRStackBranch from './PRStackBranch.vue'
+import PRStackNodeButton from './PRStackNodeButton.vue'
 import StrollSteppingTrail from './StrollSteppingTrail.vue'
-
-function isOpeningStackNode(node: PRStackCandidate): boolean {
-  return (
-    review.isLoadingPR &&
-    review.loadingPRKey === `${node.owner}/${node.repo}#${node.number}`
-  )
-}
 import ReviewerPicker from './ReviewerPicker.vue'
 
 const modEnter = formatShortcut('Mod+Enter')
@@ -1299,7 +1293,9 @@ async function handleRerequestReviewer(reviewer: ReviewerSummary) {
             PR Stack
           </h2>
           <span class="rounded-full border border-border bg-canvas-elevated px-2 py-0.5 font-mono text-[10px] font-medium text-ink-secondary">
-            {{ review.prStack.currentPosition }} / {{ review.prStack.totalCount }}
+            {{ review.prStack.isBranching
+              ? `${review.prStack.totalCount} PRs`
+              : `${review.prStack.currentPosition} / ${review.prStack.totalCount}` }}
           </span>
         </div>
         <span
@@ -1310,49 +1306,31 @@ async function handleRerequestReviewer(reviewer: ReviewerSummary) {
         </span>
       </div>
 
-      <div class="flex flex-wrap items-center gap-1.5 text-xs">
+      <div
+        v-if="review.prStack.isBranching"
+        role="region"
+        aria-label="PR dependency tree"
+        tabindex="0"
+        class="overflow-x-auto rounded-lg focus-visible:outline focus-visible:outline-terra"
+      >
+        <div class="flex w-max min-w-full items-center justify-center px-1 py-1">
+          <span class="rounded-lg border border-border bg-canvas-inset px-2 py-1 font-mono text-[11px] text-ink-muted">
+            {{ review.prStack.rootBaseRef }}
+          </span>
+          <span class="h-px w-7 shrink-0 bg-ink-faint" aria-hidden="true" />
+          <ul role="list">
+            <PRStackBranch :node="review.prStack.ancestors[0] ?? review.prStack.current" />
+          </ul>
+        </div>
+      </div>
+      <div v-else class="flex flex-wrap items-center gap-1.5 text-xs">
         <span class="rounded-lg border border-border bg-canvas-inset px-2 py-1 font-mono text-[11px] text-ink-muted">
           {{ review.prStack.rootBaseRef }}
         </span>
         <template v-for="node in review.prStack.flatChain" :key="node.number">
           <span class="inline-flex max-w-full items-center gap-1.5">
             <ArrowRight class="h-3 w-3 shrink-0 rotate-180 text-ink-faint" />
-            <button
-              type="button"
-              :disabled="node.isCurrent || review.isLoadingPR"
-              :aria-busy="isOpeningStackNode(node)"
-              :title="node.isCurrent ? 'Current PR' : `Open #${node.number}: ${node.title}`"
-              class="inline-flex max-w-64 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-left text-[11px] transition-colors"
-              :class="
-                node.isCurrent
-                  ? 'border-terra-border bg-terra-soft font-semibold text-terra-text'
-                  : review.isLoadingPR
-                    ? 'cursor-not-allowed border-border bg-canvas text-ink-secondary opacity-60'
-                    : 'border-border bg-canvas text-ink-secondary hover:border-terra-border hover:text-ink'
-              "
-              @click="review.openStackPR(node)"
-            >
-              <Loader2
-                v-if="isOpeningStackNode(node)"
-                class="h-3 w-3 shrink-0 animate-spin text-terra"
-              />
-              <span
-                v-else
-                class="h-1.5 w-1.5 shrink-0 rounded-full"
-                :class="
-                  node.ciState === 'SUCCESS'
-                    ? 'bg-pine'
-                    : node.ciState === 'FAILURE' || node.ciState === 'ERROR'
-                      ? 'bg-crimson'
-                      : node.ciState === 'PENDING'
-                        ? 'bg-ochre'
-                        : 'bg-ink-faint'
-                "
-              />
-              <span class="shrink-0 font-mono">#{{ node.number }}</span>
-              <span class="truncate">{{ node.title }}</span>
-              <span v-if="node.isCurrent" class="shrink-0 text-[9.5px] uppercase tracking-wide opacity-80">(this)</span>
-            </button>
+            <PRStackNodeButton :node="node" />
           </span>
         </template>
       </div>

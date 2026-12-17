@@ -51,6 +51,11 @@ const prevStackNode = computed(() => {
   return ancestors?.length ? ancestors[ancestors.length - 1] : null
 })
 const nextStackNode = computed(() => review.prStack?.descendants[0] ?? null)
+const stackLabel = computed(() => {
+  const stack = review.prStack
+  if (!stack) return ''
+  return stack.isBranching ? `${stack.totalCount} PRs` : `${stack.currentPosition}/${stack.totalCount}`
+})
 
 const isNonDefaultBase = computed(() => {
   const pr = review.pr
@@ -702,8 +707,8 @@ function handleHideGenerated() {
           class="relative flex flex-col gap-1 rounded-lg border border-border-muted bg-canvas px-2.5 py-1.5 text-[10.5px] text-ink-muted"
         >
           <div class="flex items-center justify-between gap-2">
-            <span class="truncate" :title="`PR stack ${review.prStack.currentPosition}/${review.prStack.totalCount} (base: ${review.pr?.baseRefName})`">
-              Stack <strong class="font-mono text-ink">{{ review.prStack.currentPosition }}/{{ review.prStack.totalCount }}</strong>
+            <span class="truncate" :title="`PR stack ${stackLabel} (base: ${review.pr?.baseRefName})`">
+              Stack <strong class="font-mono text-ink">{{ stackLabel }}</strong>
             </span>
             <div class="flex shrink-0 items-center gap-1">
               <button
@@ -728,7 +733,7 @@ function handleHideGenerated() {
                 <span>↑ #{{ prevStackNode.number }}</span>
               </button>
               <button
-                v-if="nextStackNode"
+                v-if="nextStackNode && review.prStack.current.children.length < 2"
                 type="button"
                 :disabled="review.isLoadingPR"
                 :aria-busy="isOpeningStackNode(nextStackNode)"
@@ -750,6 +755,32 @@ function handleHideGenerated() {
               </button>
             </div>
           </div>
+          <details
+            v-if="review.prStack.current.children.length > 1"
+            :key="review.prStack.current.number"
+            class="group"
+          >
+            <summary class="flex w-fit cursor-pointer list-none items-center gap-1 rounded border border-border bg-canvas-subtle px-1.5 py-0.5 text-ink-secondary hover:border-terra-border focus-visible:outline focus-visible:outline-terra">
+              <ChevronDown class="h-3 w-3 shrink-0 transition-transform group-open:rotate-180" aria-hidden="true" />
+              Child PRs ({{ review.prStack.current.children.length }})
+            </summary>
+            <ul role="list" class="mt-1 space-y-0.5">
+              <li v-for="child in review.prStack.current.children" :key="child.number">
+                <button
+                  type="button"
+                  :disabled="review.isLoadingPR"
+                  :aria-busy="isOpeningStackNode(child)"
+                  :title="`Open #${child.number}: ${child.title}`"
+                  class="flex w-full items-center gap-1.5 rounded px-1.5 py-1 text-left text-ink-secondary hover:bg-canvas-elevated disabled:opacity-60"
+                  @click="review.openStackPR(child)"
+                >
+                  <Loader2 v-if="isOpeningStackNode(child)" class="h-2.5 w-2.5 shrink-0 animate-spin" />
+                  <span class="shrink-0 font-mono">#{{ child.number }}</span>
+                  <span class="truncate">{{ child.title }}</span>
+                </button>
+              </li>
+            </ul>
+          </details>
           <div
             v-if="review.prStack.baseIsNotDefault"
             class="min-w-0 truncate"
