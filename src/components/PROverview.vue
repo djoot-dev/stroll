@@ -1343,102 +1343,133 @@ async function handleRerequestReviewer(reviewer: ReviewerSummary) {
 
     <!-- Inferred PR Stack Card -->
     <section
-      v-if="review.prStack"
-      class="stroll-card overflow-hidden rounded-2xl border border-border bg-canvas-subtle px-5"
-      :class="review.prStack.isBranching ? 'py-2.5' : 'py-3.5'"
+      v-if="review.prStack || review.showPRStackSkeleton"
+      class="animate-stack-reveal stroll-card overflow-hidden rounded-2xl border border-border bg-canvas-subtle px-5"
+      :class="review.prStack?.isBranching ? 'py-2.5' : 'py-3.5'"
+      :aria-busy="review.showPRStackSkeleton ? 'true' : undefined"
+      :aria-label="review.showPRStackSkeleton ? 'Loading PR stack' : undefined"
     >
-      <div
-        class="flex flex-wrap items-center justify-between gap-2"
-        :class="review.prStack.isBranching ? 'pb-1.5' : 'pb-2.5'"
-      >
-        <div class="flex items-center gap-2">
-          <GitBranch class="h-4 w-4 text-terra" />
-          <h2 class="text-xs font-semibold uppercase tracking-wider text-ink-muted">
-            PR Stack
-          </h2>
-          <span class="rounded-full border border-border bg-canvas-elevated px-2 py-0.5 font-mono text-[10px] font-medium text-ink-secondary">
-            {{ review.prStack.isBranching
-              ? `${review.prStack.totalCount} PRs`
-              : `${review.prStack.currentPosition} / ${review.prStack.totalCount}` }}
-          </span>
-        </div>
-        <div class="flex items-center gap-2">
-          <span
-            v-if="review.prStack.baseIsNotDefault"
-            class="max-w-full min-w-0 truncate text-[11px] text-ink-faint"
-            :title="`Diff targets ${pr.baseRefName}`"
+        <template v-if="review.prStack">
+          <div
+            class="flex flex-wrap items-center justify-between gap-2"
+            :class="review.prStack.isBranching ? 'pb-1.5' : 'pb-2.5'"
           >
-            Diff targets <code class="font-mono text-ink-secondary">{{ pr.baseRefName }}</code>
-          </span>
-          <button
-            v-if="isStackOverflowing"
-            type="button"
-            :aria-expanded="isStackExpanded"
-            aria-controls="pr-stack-body"
-            class="inline-flex shrink-0 items-center gap-1 rounded-md border border-border bg-canvas px-2 py-0.5 text-[11px] font-medium text-ink-secondary transition-colors hover:border-terra-border hover:text-ink focus-visible:outline focus-visible:outline-terra"
-            @click="isStackExpanded = !isStackExpanded"
-          >
-            <ChevronUp v-if="isStackExpanded" class="h-3 w-3" />
-            <ChevronDown v-else class="h-3 w-3" />
-            <span>{{ isStackExpanded ? 'Collapse' : 'Expand' }}</span>
-          </button>
-        </div>
-      </div>
+            <div class="flex items-center gap-2">
+              <GitBranch class="h-4 w-4 text-terra" />
+              <h2 class="text-xs font-semibold uppercase tracking-wider text-ink-muted">
+                PR Stack
+              </h2>
+              <span class="rounded-full border border-border bg-canvas-elevated px-2 py-0.5 font-mono text-[10px] font-medium text-ink-secondary">
+                {{ review.prStack.isBranching
+                  ? `${review.prStack.totalCount} PRs`
+                  : `${review.prStack.currentPosition} / ${review.prStack.totalCount}` }}
+              </span>
+            </div>
+            <div class="flex items-center gap-2">
+              <span
+                v-if="review.prStack.baseIsNotDefault"
+                class="max-w-full min-w-0 truncate text-[11px] text-ink-faint"
+                :title="`Diff targets ${pr.baseRefName}`"
+              >
+                Diff targets <code class="font-mono text-ink-secondary">{{ pr.baseRefName }}</code>
+              </span>
+              <button
+                v-if="isStackOverflowing"
+                type="button"
+                :aria-expanded="isStackExpanded"
+                aria-controls="pr-stack-body"
+                class="inline-flex shrink-0 items-center gap-1 rounded-md border border-border bg-canvas px-2 py-0.5 text-[11px] font-medium text-ink-secondary transition-colors hover:border-terra-border hover:text-ink focus-visible:outline focus-visible:outline-terra"
+                @click="isStackExpanded = !isStackExpanded"
+              >
+                <ChevronUp v-if="isStackExpanded" class="h-3 w-3" />
+                <ChevronDown v-else class="h-3 w-3" />
+                <span>{{ isStackExpanded ? 'Collapse' : 'Expand' }}</span>
+              </button>
+            </div>
+          </div>
 
-      <div
-        v-if="review.prStack.isBranching"
-        id="pr-stack-body"
-        ref="stackBodyRef"
-        role="region"
-        aria-label="PR dependency tree"
-        tabindex="0"
-        class="rounded-lg focus-visible:outline focus-visible:outline-terra"
-        :class="isStackExpanded ? 'overflow-x-auto' : 'max-h-40 overflow-auto'"
-      >
-        <div class="flex w-max min-w-full items-center justify-center px-1">
-          <span class="rounded-lg border border-border bg-canvas-inset px-2 py-1 font-mono text-[11px] text-ink-muted">
-            {{ review.prStack.rootBaseRef }}
-          </span>
-          <PRStackConnector class="w-7" />
-          <ul role="list">
-            <PRStackBranch :node="review.prStack.ancestors[0] ?? review.prStack.current" />
-          </ul>
-        </div>
-      </div>
-      <div
-        v-else
-        id="pr-stack-body"
-        ref="stackBodyRef"
-        class="flex flex-wrap items-center justify-center gap-1.5 text-xs"
-        :class="{ 'max-h-40 overflow-y-auto pr-1': !isStackExpanded }"
-      >
-        <span class="max-w-full truncate rounded-lg border border-border bg-canvas-inset px-2 py-1 font-mono text-[11px] text-ink-muted" :title="review.prStack.rootBaseRef">
-          {{ review.prStack.rootBaseRef }}
-        </span>
-        <template v-for="node in review.prStack.flatChain" :key="node.number">
-          <span class="inline-flex max-w-full items-center gap-1.5">
-            <PRStackConnector class="w-6" />
-            <PRStackNodeButton :node="node" />
-          </span>
+          <div
+            v-if="review.prStack.isBranching"
+            id="pr-stack-body"
+            ref="stackBodyRef"
+            role="region"
+            aria-label="PR dependency tree"
+            tabindex="0"
+            class="rounded-lg focus-visible:outline focus-visible:outline-terra"
+            :class="isStackExpanded ? 'overflow-x-auto' : 'max-h-40 overflow-auto'"
+          >
+            <div class="flex w-max min-w-full items-center justify-center px-1">
+              <span class="rounded-lg border border-border bg-canvas-inset px-2 py-1 font-mono text-[11px] text-ink-muted">
+                {{ review.prStack.rootBaseRef }}
+              </span>
+              <PRStackConnector class="w-7" />
+              <ul role="list">
+                <PRStackBranch :node="review.prStack.ancestors[0] ?? review.prStack.current" />
+              </ul>
+            </div>
+          </div>
+          <div
+            v-else
+            id="pr-stack-body"
+            ref="stackBodyRef"
+            class="flex flex-wrap items-center justify-center gap-1.5 text-xs"
+            :class="{ 'max-h-40 overflow-y-auto pr-1': !isStackExpanded }"
+          >
+            <span class="max-w-full truncate rounded-lg border border-border bg-canvas-inset px-2 py-1 font-mono text-[11px] text-ink-muted" :title="review.prStack.rootBaseRef">
+              {{ review.prStack.rootBaseRef }}
+            </span>
+            <template v-for="node in review.prStack.flatChain" :key="node.number">
+              <span class="inline-flex max-w-full items-center gap-1.5">
+                <PRStackConnector class="w-6" />
+                <PRStackNodeButton :node="node" />
+              </span>
+            </template>
+          </div>
+          <div
+            v-if="review.prError"
+            role="alert"
+            class="mt-2.5 flex items-center justify-between gap-2 rounded-lg border border-crimson-border bg-crimson-soft px-3 py-1.5 text-xs text-crimson-text"
+          >
+            <span>{{ review.prError }}</span>
+            <button
+              type="button"
+              class="shrink-0 rounded p-0.5 hover:bg-crimson/10"
+              title="Dismiss error"
+              aria-label="Dismiss error"
+              @click="review.prError = null"
+            >
+              <X class="h-3.5 w-3.5" />
+            </button>
+          </div>
         </template>
-      </div>
-      <div
-        v-if="review.prError"
-        role="alert"
-        class="mt-2.5 flex items-center justify-between gap-2 rounded-lg border border-crimson-border bg-crimson-soft px-3 py-1.5 text-xs text-crimson-text"
-      >
-        <span>{{ review.prError }}</span>
-        <button
-          type="button"
-          class="shrink-0 rounded p-0.5 hover:bg-crimson/10"
-          title="Dismiss error"
-          aria-label="Dismiss error"
-          @click="review.prError = null"
-        >
-          <X class="h-3.5 w-3.5" />
-        </button>
-      </div>
-    </section>
+        <template v-else>
+          <div class="flex flex-wrap items-center justify-between gap-2 pb-2.5" data-testid="overview-stack-skeleton">
+            <div class="flex items-center gap-2">
+              <GitBranch class="h-4 w-4 text-terra" />
+              <h2 class="text-xs font-semibold uppercase tracking-wider text-ink-muted">
+                PR Stack
+              </h2>
+              <span class="inline-block h-[18px] w-10 animate-pulse rounded-full border border-border bg-canvas-elevated" />
+            </div>
+            <span
+              class="max-w-full min-w-0 truncate text-[11px] text-ink-faint"
+              :title="`Diff targets ${pr.baseRefName}`"
+            >
+              Diff targets <code class="font-mono text-ink-secondary">{{ pr.baseRefName }}</code>
+            </span>
+          </div>
+          <div class="flex flex-wrap items-center justify-center gap-1.5 text-xs">
+            <span class="inline-block h-[26px] w-14 animate-pulse rounded-lg border border-border bg-canvas-inset" />
+            <PRStackConnector class="w-6 opacity-50" />
+            <span class="inline-block h-[30px] w-32 animate-pulse rounded-lg border border-border bg-canvas-elevated" />
+            <PRStackConnector class="w-6 opacity-50" />
+            <span class="inline-flex max-w-[14rem] items-center gap-1.5 rounded-lg border border-terra-border bg-terra-soft px-2.5 py-1 text-[11px] font-medium text-terra-text">
+              <span class="shrink-0 font-mono font-semibold">#{{ pr.number }}</span>
+              <span class="truncate">{{ pr.title }}</span>
+            </span>
+          </div>
+        </template>
+      </section>
 
     <!-- PR Description -->
     <section class="stroll-card rounded-2xl border border-border bg-canvas-subtle p-5">

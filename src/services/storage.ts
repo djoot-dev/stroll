@@ -16,6 +16,7 @@ import type {
   ReviewEvent,
   TourDirection,
 } from '@/types/pr'
+import type { PRStackCandidate } from './prStack'
 
 const STORE_FILE = 'stroll-settings.json'
 const FALLBACK_PREFIX = 'stroll_'
@@ -367,19 +368,89 @@ export async function saveReadingPosition(
   return writeTask
 }
 
+export interface CachedRepoPRStack {
+  defaultBranch: string
+  prs: PRStackCandidate[]
+  fetchedAt: number
+}
+
+const MAX_PERSISTED_STACK_REPOS = 20
+let repoStackCacheWriteQueue: Promise<void> = Promise.resolve()
+
+function sanitizeRepoStackCache(
+  raw: Record<string, CachedRepoPRStack> | null,
+): Record<string, CachedRepoPRStack> {
+  if (!raw || typeof raw !== 'object') return {}
+  const cleaned: Record<string, CachedRepoPRStack> = {}
+  for (const [key, entry] of Object.entries(raw)) {
+    if (
+      entry &&
+      typeof entry.defaultBranch === 'string' &&
+      Array.isArray(entry.prs) &&
+      typeof entry.fetchedAt === 'number'
+    ) {
+      cleaned[key] = entry
+    }
+  }
+  return cleaned
+}
+
+/**
+ * Synchronously reads the persisted repo stack cache from `localStorage` in
+ * browser-only mode. Returns `null` in Tauri runtime where storage is async.
+ */
+export function loadRepoStackCacheSync(): Record<string, CachedRepoPRStack> | null {
+  if (isTauriRuntime() || typeof localStorage === 'undefined') return null
+  const raw = localStorage.getItem(FALLBACK_PREFIX + 'repo_pr_stacks')
+  if (!raw) return {}
+  try {
+    return sanitizeRepoStackCache(JSON.parse(raw) as Record<string, CachedRepoPRStack>)
+  } catch {
+    return {}
+  }
+}
+
+export async function loadRepoStackCache(): Promise<Record<string, CachedRepoPRStack>> {
+  await repoStackCacheWriteQueue
+  const raw = await getItem<Record<string, CachedRepoPRStack>>('repo_pr_stacks')
+  return sanitizeRepoStackCache(raw)
+}
+
+export async function saveRepoStackCacheEntry(
+  repoKey: string,
+  entry: CachedRepoPRStack,
+): Promise<void> {
+  if (!repoKey) return
+  const writeTask = repoStackCacheWriteQueue.then(async () => {
+    const all = (await getItem<Record<string, CachedRepoPRStack>>('repo_pr_stacks')) ?? {}
+    all[repoKey] = entry
+    const entries = Object.entries(all)
+    if (entries.length > MAX_PERSISTED_STACK_REPOS) {
+      entries.sort((a, b) => (b[1]?.fetchedAt ?? 0) - (a[1]?.fetchedAt ?? 0))
+      const trimmed = Object.fromEntries(entries.slice(0, MAX_PERSISTED_STACK_REPOS))
+      await setItem('repo_pr_stacks', trimmed)
+      return
+    }
+    await setItem('repo_pr_stacks', all)
+  })
+  repoStackCacheWriteQueue = writeTask.catch(() => {})
+  return writeTask
+}
+
 /**
  * Clears cached PR review progress (viewed files), pending inline draft comments,
- * saved review summary drafts, last-reviewed commit SHAs, and reading positions
- * while keeping PAT, settings, and linked repos intact.
+ * saved review summary drafts, last-reviewed commit SHAs, reading positions, and
+ * cached repo PR stack snapshots while keeping PAT, settings, and linked repos intact.
  */
 export async function clearReviewCache(): Promise<void> {
-  await Promise.all([viewedFilesWriteQueue, readingPositionWriteQueue])
+  await Promise.all([viewedFilesWriteQueue, readingPositionWriteQueue, repoStackCacheWriteQueue])
   await Promise.all([
     deleteItem('draft_comments'),
     deleteItem('viewed_files'),
     deleteItem('review_summary_drafts'),
     deleteItem('last_reviewed_shas'),
     deleteItem('pr_reading_positions'),
+    deleteItem('repo_pr_stacks'),
   ])
 }
 

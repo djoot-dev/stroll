@@ -580,6 +580,49 @@ describe('TourSidebar stack navigation', () => {
     app.unmount()
   })
 
+  it('shows a stack loading skeleton only when loading cold on a non-default base branch', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const review = useReviewStore()
+    await review.loadMockPR()
+
+    const pr = review.pr!
+    pr.isMock = false
+    pr.isCrossRepository = false
+    pr.baseRefName = 'feat/parent-branch'
+    await nextTick()
+    review.prStack = null
+    review.isLoadingPRStack = true
+
+    const root: MockNode = { type: 'root', props: {}, children: [] }
+    const app = createApp(ClientTourSidebar)
+    app.provide(ssrContextKey, { modules: new Set() })
+    app.use(pinia)
+    app.mount(root)
+    await nextTick()
+
+    const skeleton = findNodes(
+      root,
+      (n) => n.props['data-testid'] === 'sidebar-stack-skeleton',
+    )
+    expect(skeleton).toHaveLength(1)
+    expect(collectText(root)).toContain('vs feat/parent-branch')
+
+    // Standalone PR targeting main should not show the skeleton
+    pr.baseRefName = 'main'
+    await nextTick()
+    review.isLoadingPRStack = true
+    await nextTick()
+
+    const skeletonOnMain = findNodes(
+      root,
+      (n) => n.props['data-testid'] === 'sidebar-stack-skeleton',
+    )
+    expect(skeletonOnMain).toHaveLength(0)
+
+    app.unmount()
+  })
+
   it('renders dedicated head branch line and separate target branch row only for non-default base', async () => {
     const pinia = createPinia()
     setActivePinia(pinia)

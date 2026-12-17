@@ -79,6 +79,8 @@ import {
   loadReadingPosition,
   loadRecentPRs,
   loadRepoPaths,
+  loadRepoStackCache,
+  loadRepoStackCacheSync,
   loadViewedFiles,
   saveDraftComments,
   saveLastReviewedSha,
@@ -86,7 +88,9 @@ import {
   saveReadingPosition,
   saveRecentPRs,
   saveRepoPaths,
+  saveRepoStackCacheEntry,
   saveViewedFiles,
+  type CachedRepoPRStack,
   type ViewedFilesMap,
 } from '@/services/storage'
 import type {
@@ -339,16 +343,18 @@ export const useReviewStore = defineStore('review', () => {
     await settings.init()
     tourDirection.value = settings.defaultTourDirection
     ignoreWhitespace.value = settings.ignoreWhitespaceDefault
-    const [paths, recent, cachedKeys, savedTabs] = await Promise.all([
+    const [paths, recent, cachedKeys, savedTabs, savedStacks] = await Promise.all([
       loadRepoPaths(),
       loadRecentPRs(),
       listDiskPRCacheKeys(),
       loadOpenTabs(),
+      loadRepoStackCache(),
     ])
     repoPaths.value = paths
     recentPRs.value = recent
     diskCachedKeys.value = new Set(cachedKeys)
     openTabs.value = savedTabs
+    hydrateRepoStackCache(savedStacks)
   }
 
   async function togglePinRecentPR(item: Pick<PRSummary, 'owner' | 'repo' | 'number'>): Promise<void> {
@@ -972,6 +978,7 @@ export const useReviewStore = defineStore('review', () => {
         activeView.value = 'overview'
       }
       syncActiveTabMetadata()
+      void refreshPRStack({ force: true })
       return true
     } catch (err) {
       if (!silent && prKey.value === key) {
@@ -1198,6 +1205,7 @@ export const useReviewStore = defineStore('review', () => {
   async function clearAllCachedReviewData(): Promise<void> {
     await Promise.all([clearReviewCache(), clearDiskPRCache()])
     prCache.clear()
+    repoStackCache.clear()
     diskCachedKeys.value = new Set()
     stepScrollTops.clear()
     openTabs.value = []
@@ -2305,49 +2313,156 @@ export const useReviewStore = defineStore('review', () => {
     syncCachedPR(pr.value)
   }
 
+  const STACK_CACHE_TTL_MS = 60_000
   const prStack = ref<InferredPRStack | null>(null)
-  const repoStackCache = new Map<
-    string,
-    { defaultBranch: string; prs: PRStackCandidate[]; fetchedAt: number }
-  >()
+  const isLoadingPRStack = ref(false)
+  const repoStackCache = new Map<string, CachedRepoPRStack>()
+  let repoStackCacheHydrated = false
+  let repoStackHydrationPromise: Promise<void> | null = null
   let stackLoadSeq = 0
 
-  async function refreshPRStack() {
+  function hydrateRepoStackCache(saved: Record<string, CachedRepoPRStack>): void {
+    for (const [key, entry] of Object.entries(saved)) {
+      const existing = repoStackCache.get(key)
+      if (!existing || entry.fetchedAt > existing.fetchedAt) {
+        repoStackCache.set(key, entry)
+      }
+    }
+    repoStackCacheHydrated = true
+  }
+
+  const syncSavedStacks = loadRepoStackCacheSync()
+  if (syncSavedStacks) {
+    hydrateRepoStackCache(syncSavedStacks)
+  }
+
+  async function ensureRepoStackCacheHydrated(): Promise<void> {
+    if (repoStackCacheHydrated) return
+    if (!repoStackHydrationPromise) {
+      repoStackHydrationPromise = loadRepoStackCache()
+        .then((saved) => {
+          hydrateRepoStackCache(saved)
+        })
+        .catch(() => {
+          repoStackCacheHydrated = true
+        })
+        .finally(() => {
+          repoStackHydrationPromise = null
+        })
+    }
+    await repoStackHydrationPromise
+  }
+
+  function inferStackFromInbox(
+    current: PullRequestData,
+    defaultBranch?: string,
+  ): InferredPRStack | null {
+    if (current.isCrossRepository) return null
+    const auth = useAuthStore()
+    const ownerLower = current.owner.toLowerCase()
+    const repoLower = current.repo.toLowerCase()
+    const candidates: PRStackCandidate[] = []
+    for (const item of auth.requestedPRs) {
+      if (
+        item.isCrossRepository ||
+        !item.baseRefName ||
+        item.owner.toLowerCase() !== ownerLower ||
+        item.repo.toLowerCase() !== repoLower
+      ) {
+        continue
+      }
+      candidates.push({
+        owner: item.owner,
+        repo: item.repo,
+        number: item.number,
+        title: item.title,
+        url: item.url,
+        state: 'OPEN',
+        isDraft: item.isDraft,
+        baseRefName: item.baseRefName,
+        headRefName: item.headRefName,
+        isCrossRepository: item.isCrossRepository,
+        reviewDecision: item.reviewDecision,
+        ciState: item.ciState,
+      })
+    }
+    if (candidates.length === 0) return null
+    return inferPRStack(current, candidates, defaultBranch ?? 'main')
+  }
+
+  const showPRStackSkeleton = computed<boolean>(() => {
+    if (prStack.value || !isLoadingPRStack.value) return false
     const current = pr.value
+    if (!current || current.isMock || current.isCrossRepository) return false
+    const key = `${current.owner.toLowerCase()}/${current.repo.toLowerCase()}`
+    const knownDefault = repoStackCache.get(key)?.defaultBranch
+    if (knownDefault) {
+      return current.baseRefName !== knownDefault
+    }
+    return current.baseRefName !== 'main' && current.baseRefName !== 'master'
+  })
+
+  async function refreshPRStack(options?: { force?: boolean }) {
+    const current = pr.value
+    const seq = ++stackLoadSeq
     if (!current) {
       prStack.value = null
+      isLoadingPRStack.value = false
       return
     }
     if (current.isMock) {
       prStack.value = inferPRStack(current, MOCK_STACK_CANDIDATES, 'main')
+      isLoadingPRStack.value = false
       return
     }
     const auth = useAuthStore()
     if (!auth.pat) {
       prStack.value = null
+      isLoadingPRStack.value = false
       return
     }
+
+    if (!repoStackCacheHydrated) {
+      await ensureRepoStackCacheHydrated()
+      if (seq !== stackLoadSeq || pr.value?.id !== current.id) return
+    }
+
     const key = `${current.owner.toLowerCase()}/${current.repo.toLowerCase()}`
     const cached = repoStackCache.get(key)
     const now = Date.now()
-    if (cached && now - cached.fetchedAt < 60_000) {
+    if (cached && !options?.force && now - cached.fetchedAt < STACK_CACHE_TTL_MS) {
       prStack.value = inferPRStack(current, cached.prs, cached.defaultBranch)
+      isLoadingPRStack.value = false
       return
     }
-    prStack.value = null
-    const seq = ++stackLoadSeq
+
+    if (cached) {
+      // Stale-while-revalidate: render cached stack immediately and refresh silently in background
+      prStack.value = inferPRStack(current, cached.prs, cached.defaultBranch)
+    } else {
+      // Cold miss: seed optimistically from inbox if available, otherwise clear stale stack
+      prStack.value = inferStackFromInbox(current)
+    }
+
+    isLoadingPRStack.value = true
     try {
       const { defaultBranch, prs } = await fetchOpenRepoPRsForStack(
         auth.pat,
         current.owner,
         current.repo,
       )
-      repoStackCache.set(key, { defaultBranch, prs, fetchedAt: Date.now() })
+      const entry: CachedRepoPRStack = { defaultBranch, prs, fetchedAt: Date.now() }
+      repoStackCache.set(key, entry)
+      void saveRepoStackCacheEntry(key, entry)
       if (seq === stackLoadSeq && pr.value?.id === current.id) {
         prStack.value = inferPRStack(pr.value, prs, defaultBranch)
       }
     } catch {
       // Best-effort stack inference
+    } finally {
+      if (seq === stackLoadSeq) {
+        isLoadingPRStack.value = false
+      }
     }
   }
 
@@ -2416,6 +2531,8 @@ export const useReviewStore = defineStore('review', () => {
     activeView,
     pr,
     prStack,
+    isLoadingPRStack,
+    showPRStackSkeleton,
     lastSubmitted,
     tourDirection,
     currentStepIndex,
