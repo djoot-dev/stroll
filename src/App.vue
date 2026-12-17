@@ -2,6 +2,7 @@
 import { Check, ChevronLeft, ChevronRight, FolderGit2, Minimize2, RefreshCw, X } from '@lucide/vue'
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import CommandPaletteModal from '@/components/CommandPaletteModal.vue'
+import CreatePRModal from '@/components/CreatePRModal.vue'
 import DiffViewer from '@/components/DiffViewer.vue'
 import FinishReviewModal from '@/components/FinishReviewModal.vue'
 import InboxPeekDrawer from '@/components/InboxPeekDrawer.vue'
@@ -272,6 +273,11 @@ function handleKeydown(e: KeyboardEvent) {
       if (!review.isSubmittingReview) {
         review.showFinishModal = false
       }
+      return
+    }
+    if (review.showCreatePRModal) {
+      e.preventDefault()
+      review.closeCreatePRModal()
       return
     }
     if (review.showLoaderModal) {
@@ -772,6 +778,7 @@ onBeforeUnmount(() => {
   <ShortcutsCheatsheetModal :open="showShortcutsModal" @close="showShortcutsModal = false" />
   <SettingsModal />
   <PRLoaderModal />
+  <CreatePRModal />
   <PRLoadingOverlay />
   <FinishReviewModal />
   <MarkdownImageLightbox />

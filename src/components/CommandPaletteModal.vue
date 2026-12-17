@@ -136,6 +136,16 @@ const actionItems = computed<PaletteItem[]>(() => {
   }
 
   actions.push({
+    id: 'action:create-pr',
+    kind: 'action',
+    title: 'Action: Create Pull Request',
+    subtitle: 'Open a new PR from a linked local branch',
+    run: () => {
+      review.openCreatePRModal()
+    },
+  })
+
+  actions.push({
     id: 'action:load-pr',
     kind: 'action',
     title: 'Action: Load Pull Request',

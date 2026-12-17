@@ -53,7 +53,7 @@ function runAction(item: ToastItem) {
     v-if="toast.toasts.length > 0"
     aria-live="polite"
     aria-atomic="false"
-    class="pointer-events-none fixed right-4 z-40 flex flex-col items-end gap-2 transition-all duration-200"
+    class="pointer-events-none fixed right-4 z-[60] flex flex-col items-end gap-2 transition-all duration-200"
     :class="bottomOffsetClass"
   >
     <TransitionGroup name="toast-pop">

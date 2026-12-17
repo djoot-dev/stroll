@@ -524,3 +524,87 @@ export async function clearDiskPRCache(): Promise<void> {
     // Best-effort cleanup
   }
 }
+
+export interface LocalCommitInfo {
+  oid: string
+  shortOid: string
+  subject: string
+  body: string
+}
+
+export interface LocalChangedFile {
+  path: string
+  status: string
+  additions: number
+  deletions: number
+}
+
+export interface LocalUncommittedFile {
+  path: string
+  status: string
+  staged: boolean
+  untracked: boolean
+}
+
+export interface LocalPrBranchInfo {
+  ownerRepo: string | null
+  headBranch: string | null
+  defaultBranch: string
+  baseBranch: string
+  remoteBranches: string[]
+  hasUpstream: boolean
+  aheadOfUpstream: number
+  commits: LocalCommitInfo[]
+  changedFiles: LocalChangedFile[]
+  uncommittedFiles: LocalUncommittedFile[]
+  prTemplate: string | null
+  mergeBaseOid: string | null
+}
+
+export interface GitCommitResult {
+  commitOid: string
+  shortOid: string
+}
+
+export interface GitPushResult {
+  branch: string
+  remote: string
+}
+
+export async function gitInspectPrBranch(
+  repoPath: string,
+  baseBranch?: string | null,
+): Promise<LocalPrBranchInfo> {
+  if (!isTauriRuntime()) {
+    throw new Error('Local branch inspection is only available in the Tauri desktop app.')
+  }
+  return await invoke<LocalPrBranchInfo>('git_inspect_pr_branch', {
+    request: { repoPath, baseBranch: baseBranch ?? null },
+  })
+}
+
+export async function gitStageAndCommit(
+  repoPath: string,
+  paths: string[],
+  message: string,
+): Promise<GitCommitResult> {
+  if (!isTauriRuntime()) {
+    throw new Error('Local git commit is only available in the Tauri desktop app.')
+  }
+  return await invoke<GitCommitResult>('git_stage_and_commit', {
+    request: { repoPath, paths, message },
+  })
+}
+
+export async function gitPushBranch(
+  repoPath: string,
+  branch: string,
+  setUpstream: boolean,
+): Promise<GitPushResult> {
+  if (!isTauriRuntime()) {
+    throw new Error('Local git push is only available in the Tauri desktop app.')
+  }
+  return await invoke<GitPushResult>('git_push_branch', {
+    request: { repoPath, branch, setUpstream },
+  })
+}

@@ -8,6 +8,7 @@ import {
   ExternalLink,
   FolderGit2,
   GitMerge,
+  GitPullRequest,
   GitPullRequestClosed,
   GitPullRequestDraft,
   Inbox,
@@ -513,6 +514,19 @@ function handleThreadStepperSummaryClick() {
 
               <div class="my-1 border-t border-border-muted" />
             </template>
+
+            <button
+              type="button"
+              role="menuitem"
+              class="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-xs text-ink-secondary transition-colors hover:bg-canvas-elevated hover:text-ink"
+              @click="
+                review.openCreatePRModal();
+                closeMenu()
+              "
+            >
+              <GitPullRequest class="h-3.5 w-3.5 shrink-0 text-terra" />
+              <span>New Pull Request…</span>
+            </button>
 
             <button
               type="button"
