@@ -20,5 +20,6 @@ Use this workflow when extending `src-tauri/` with native capabilities such as l
    - Import `invoke` from `@tauri-apps/api/core`.
    - Check `'__TAURI_INTERNALS__' in window` and provide a graceful fallback or clear error when running in browser-only `bun run dev` mode.
 5. **Verify**:
-   - Run `cargo check --manifest-path src-tauri/Cargo.toml`
-   - Run `bun run build` and `bun run test`
+   - Run `cargo test --manifest-path src-tauri/Cargo.toml`
+   - Run `cargo clippy --manifest-path src-tauri/Cargo.toml -- -D warnings`
+   - Run `bun run lint`, `bun run test`, and `bun run build`

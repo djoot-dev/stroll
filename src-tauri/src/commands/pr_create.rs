@@ -144,7 +144,10 @@ fn git_ref_exists(repo: &str, rev: &str) -> bool {
 }
 
 fn detect_default_branch(repo: &str, remote_branches: &[String]) -> String {
-    if let Ok(sym) = run_git(repo, &["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"]) {
+    if let Ok(sym) = run_git(
+        repo,
+        &["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"],
+    ) {
         if let Some(stripped) = sym.strip_prefix("refs/remotes/origin/") {
             if !stripped.is_empty() {
                 return stripped.to_string();
@@ -167,7 +170,11 @@ fn detect_default_branch(repo: &str, remote_branches: &[String]) -> String {
 fn list_remote_branches(repo: &str) -> Vec<String> {
     let Ok(raw) = run_git_raw(
         repo,
-        &["for-each-ref", "--format=%(refname:short)", "refs/remotes/origin"],
+        &[
+            "for-each-ref",
+            "--format=%(refname:short)",
+            "refs/remotes/origin",
+        ],
     ) else {
         return Vec::new();
     };
@@ -554,7 +561,13 @@ mod tests {
 
         git(&remote, &["init", "--bare", "--initial-branch=main"]);
         git(&work, &["init", "--initial-branch=main"]);
-        git(&work, &["remote", "add", "origin", remote.to_str().unwrap()]);
+        git(&work, &["config", "user.name", "Test"]);
+        git(&work, &["config", "user.email", "test@example.com"]);
+        git(&work, &["config", "commit.gpgsign", "false"]);
+        git(
+            &work,
+            &["remote", "add", "origin", remote.to_str().unwrap()],
+        );
         fs::write(work.join("README.md"), "# Hello\n").unwrap();
         fs::create_dir_all(work.join(".github")).unwrap();
         fs::write(
@@ -609,7 +622,11 @@ mod tests {
         assert_eq!(before.default_branch, "main");
         assert_eq!(before.commits.len(), 0);
         assert_eq!(before.uncommitted_files.len(), 2);
-        assert!(before.pr_template.as_deref().unwrap().contains("## Summary"));
+        assert!(before
+            .pr_template
+            .as_deref()
+            .unwrap()
+            .contains("## Summary"));
 
         let commit = git_stage_and_commit(GitStageAndCommitRequest {
             repo_path: work_str.clone(),
