@@ -210,7 +210,7 @@ export function createDemoBranchInfo(ownerRepo = 'acme/stroll-demo'): LocalPrBra
     headBranch: 'feat/pr-creation-flow',
     defaultBranch: 'main',
     baseBranch: 'main',
-    remoteBranches: ['main', 'develop', 'feat/auth-refresh'],
+    remoteBranches: ['main', 'develop', 'feat/auth-refresh', 'fix/checkout-status', 'release/v0.15'],
     hasUpstream: false,
     aheadOfUpstream: 2,
     commits: [
