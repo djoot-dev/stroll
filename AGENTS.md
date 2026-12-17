@@ -19,6 +19,7 @@ Guidance for AI coding agents working in this repository.
 ```bash
 bun install                                        # Install JS/TS dependencies
 bun run dev                                        # Start Vite dev server (port 1420)
+bun run lint                                       # Run ESLint across the repository
 bun run test                                       # Run Vitest unit tests
 bun run build                                      # Type-check (vue-tsc) + Vite production build
 bun run tauri dev                                  # Launch Tauri v2 desktop app
@@ -40,7 +41,7 @@ cargo check --manifest-path src-tauri/Cargo.toml   # Verify Rust backend compile
 
 ## Verification & Visual Checks
 
-- **Unit Tests & Build:** Run `bun run test` and `bun run build` after code changes (and `cargo check --manifest-path src-tauri/Cargo.toml` when touching `src-tauri/`).
+- **Lint, Unit Tests & Build:** Always run `bun run lint`, `bun run test`, and `bun run build` as part of final verification after code changes (and `cargo check --manifest-path src-tauri/Cargo.toml` when touching `src-tauri/`).
 - **Mandatory Visual Verification for UI/UX Changes:** Any change affecting UI, styling, layout, components, or user-facing behavior (`src/components/`, `src/App.vue`, `src/style.css`, `index.html`, or UI state) **must** be visually verified in a live browser before finishing:
   1. Start your own Vite dev server from the current workspace (`bun run dev`, which defaults to port `1420` with `strictPort: true`; if `1420` is already in use, pass an explicit free port such as `bun run dev -- --port <PORT>`).
   2. Check the exact `Local: http://localhost:<PORT>/` URL printed by the dev server you started and open **that exact port** in the browser (via the browser subagent) — never blindly assume `1420` or verify against a pre-existing server from another session/worktree. Offline demo mode (`src/data/mockPR.ts`) loads automatically without a GitHub PAT, and browser fallbacks handle Tauri APIs.
