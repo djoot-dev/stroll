@@ -242,7 +242,7 @@ function isItemLoading(owner: string, repo: string, number: number): boolean {
                 "
                 :disabled="review.isLoadingPR"
                 :aria-busy="isItemLoading(item.owner, item.repo, item.number)"
-                @click="review.loadPRByRepo(item.owner, item.repo, item.number)"
+                @click="review.loadPRByRepo(item.owner, item.repo, item.number, { preferCache: true })"
               >
                 <div class="min-w-0 flex-1">
                   <div class="truncate text-xs font-medium text-ink">
