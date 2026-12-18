@@ -81,6 +81,7 @@ export interface PRReview {
   state: PRReviewState
   body: string
   submittedAt: string | null
+  commitOid?: string | null
   reactions?: ReactionGroup[]
 }
 

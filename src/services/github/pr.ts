@@ -647,6 +647,9 @@ export async function fetchPullRequest(
               body
               bodyHTML
               submittedAt
+              commit {
+                oid
+              }
               author {
                 login
                 avatarUrl
@@ -841,6 +844,7 @@ export async function fetchPullRequest(
             body: string
             bodyHTML?: string | null
             submittedAt: string | null
+            commit?: { oid?: string | null } | null
             author: GitHubUser | null
             reactionGroups?: RawReactionGroup[]
           } | null>
@@ -1054,6 +1058,7 @@ export async function fetchPullRequest(
       state: r.state,
       body: r.body ?? '',
       submittedAt: r.submittedAt,
+      commitOid: r.commit?.oid ?? null,
       reactions: mapReactionGroups(r.reactionGroups),
     }))
 
