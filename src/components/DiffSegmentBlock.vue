@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ArrowRightLeft, ChevronsUpDown, FileText, MessageSquarePlus } from '@lucide/vue'
 import type { ActiveInlineComposer } from '@/composables/useInlineComments'
+import type { HunkEquivalenceResult } from '@/services/astEquivalence'
 import type { DiffLine, DiffSegment } from '@/services/diffParser'
 import type { SearchTokenPart } from '@/services/diffSearch'
 import type { DiffTokenPart } from '@/services/inlineDiff'
@@ -14,6 +15,7 @@ import DiffSplitPane from './DiffSplitPane.vue'
 defineProps<{
   segment: DiffSegment
   expanded: boolean
+  equivalence?: HunkEquivalenceResult | null
   canPreviewMarkdown: boolean
   useSplitView: boolean
   splitRows: SplitDiffRow[]
@@ -229,7 +231,18 @@ const settings = useSettingsStore()
     <div
       class="sticky left-0 flex w-[100cqw] items-center justify-between gap-2 border-y border-border-muted bg-canvas-subtle px-4 py-1 text-[11px] text-sage-text"
     >
-      <span class="truncate">{{ segment.header }}</span>
+      <div class="flex min-w-0 items-center gap-2">
+        <span class="truncate">{{ segment.header }}</span>
+        <span
+          v-if="equivalence && equivalence.kind !== 'none'"
+          data-ast-equiv-badge
+          class="inline-flex shrink-0 items-center gap-1 rounded border border-sage-border bg-sage-soft/70 px-1.5 py-0.2 font-sans text-[10px] font-medium text-sage-text"
+          :title="equivalence.reason ?? 'Semantically equivalent AST change'"
+        >
+          <span aria-hidden="true">≈</span>
+          <span>{{ equivalence.kind === 'import_order' ? 'Import order' : 'Format-only' }}</span>
+        </span>
+      </div>
       <button
         v-if="canPreviewMarkdown"
         type="button"
