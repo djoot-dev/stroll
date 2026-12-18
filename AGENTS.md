@@ -19,7 +19,7 @@ Guidance for AI coding agents working in this repository.
 ```bash
 bun install                                        # Install JS/TS dependencies
 bun run dev                                        # Start Vite dev server (port 1420)
-bun run lint                                       # Run ESLint across the repository
+bun run lint                                       # Run Oxlint across the repository
 bun run test                                       # Run Vitest unit tests
 bun run build                                      # Type-check (vue-tsc) + Vite production build
 bun run tauri dev                                  # Launch Tauri v2 desktop app
