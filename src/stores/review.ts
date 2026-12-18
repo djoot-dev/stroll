@@ -40,6 +40,7 @@ import {
   submitReview,
   toggleReaction as apiToggleReaction,
   updateIssueComment as apiUpdateIssueComment,
+  updatePullRequestBase,
   updatePullRequestBody,
   updatePullRequestTitle,
   updateReviewComment as apiUpdateReviewComment,
@@ -2411,6 +2412,49 @@ export const useReviewStore = defineStore('review', () => {
     applyPRTitleUpdate(saved)
   }
 
+  function applyPRBaseUpdate(saved: string): void {
+    if (!pr.value) return
+    pr.value = { ...pr.value, baseRefName: saved }
+    if (!pr.value.isMock) {
+      syncCachedPR(pr.value)
+      const key = prKey.value
+      let recentChanged = false
+      const nextRecent = recentPRs.value.map((item) => {
+        if (prRefKey(item.summary) === key && item.summary.baseRefName !== saved) {
+          recentChanged = true
+          return { ...item, summary: { ...item.summary, baseRefName: saved } }
+        }
+        return item
+      })
+      if (recentChanged) {
+        recentPRs.value = nextRecent
+        void saveRecentPRs(recentPRs.value)
+      }
+    }
+  }
+
+  async function changePRBase(baseRefName: string): Promise<void> {
+    if (!pr.value) return
+    if (pr.value.state !== 'OPEN') {
+      throw new Error('Base branch can only be changed on open pull requests.')
+    }
+    const next = baseRefName.trim()
+    if (!next) throw new Error('Base branch cannot be empty.')
+    if (next === pr.value.baseRefName) return
+    if (!pr.value.isCrossRepository && next === pr.value.headRefName) {
+      throw new Error('Base branch cannot match the head branch.')
+    }
+    if (pr.value.isMock) {
+      applyPRBaseUpdate(next)
+      return
+    }
+    const auth = useAuthStore()
+    if (!auth.pat) throw new Error('GitHub PAT is required to change the PR base branch.')
+    const saved = await updatePullRequestBase(auth.pat, pr.value.id, next)
+    applyPRBaseUpdate(saved)
+    await refreshCurrentPR({ silent: true })
+  }
+
   async function setPRDraft(isDraft: boolean): Promise<void> {
     if (!pr.value) return
     if (pr.value.isMock) {
@@ -2860,6 +2904,7 @@ export const useReviewStore = defineStore('review', () => {
     setPRDraft,
     editPRDescription,
     editPRTitle,
+    changePRBase,
     addReviewer,
     searchReviewerCandidates,
     removeReviewer,

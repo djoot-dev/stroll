@@ -42,6 +42,7 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   (e: 'update:modelValue', value: string): void
+  (e: 'open'): void
 }>()
 
 const isOpen = ref(false)
@@ -79,6 +80,7 @@ const menuAlignmentClasses = computed(() => {
 
 async function openMenu() {
   isOpen.value = true
+  emit('open')
   searchQuery.value = ''
   const selectedIdx = props.options.findIndex((opt) => opt.value === props.modelValue)
   activeIndex.value = selectedIdx >= 0 ? selectedIdx : 0

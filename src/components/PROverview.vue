@@ -52,7 +52,9 @@ import { mergeGate } from '@/services/mergeGate'
 import { appendQuoteToDraft, getCommentQuoteText } from '@/services/quoteReply'
 import { getReviewDecisionDisplay } from '@/services/reviewDecision'
 import { computeRemainingReviewEstimate } from '@/services/reviewEstimate'
+import { fetchRepoCreateContext } from '@/services/github'
 import { formatShortcut } from '@/services/shortcuts'
+import { hasRepoWriteAccess } from '@/services/suggestions'
 import type { CheckoutTarget } from '@/services/localCheckout'
 import { useAuthStore } from '@/stores/auth'
 import { useReviewStore } from '@/stores/review'
@@ -73,6 +75,7 @@ import ReactionBar from './ReactionBar.vue'
 import PRStackBranch from './PRStackBranch.vue'
 import PRStackConnector from './PRStackConnector.vue'
 import PRStackNodeButton from './PRStackNodeButton.vue'
+import SelectDropdown from './SelectDropdown.vue'
 import StrollSteppingTrail from './StrollSteppingTrail.vue'
 import ReviewerPicker from './ReviewerPicker.vue'
 
@@ -716,6 +719,122 @@ const canToggleChecklist = computed(() => {
   return Boolean(auth.viewer?.login && auth.viewer.login === pr.value.author.login)
 })
 
+const DEMO_BASE_BRANCHES = ['main', 'develop', 'release/v1.2', 'feat/auth-refactor']
+
+const canChangeBase = computed(() => {
+  if (!pr.value || pr.value.state !== 'OPEN') return false
+  if (pr.value.isMock) return true
+  const isAuthor = Boolean(auth.viewer?.login && auth.viewer.login === pr.value.author.login)
+  return isAuthor || hasRepoWriteAccess(pr.value.viewerPermission)
+})
+
+const baseBranches = ref<string[]>([])
+const defaultBaseBranch = ref<string | null>(null)
+const hasLoadedBaseBranches = ref(false)
+const isLoadingBaseBranches = ref(false)
+const baseBranchLoadError = ref<string | null>(null)
+const pendingBaseBranch = ref<string | null>(null)
+const isChangingBase = ref(false)
+const baseBranchError = ref<string | null>(null)
+
+const availableBaseBranches = computed(() => {
+  const current = pr.value
+  const set = new Set<string>()
+  if (defaultBaseBranch.value) set.add(defaultBaseBranch.value)
+  if (current?.baseRefName) set.add(current.baseRefName)
+  for (const b of baseBranches.value) set.add(b)
+  if (current && !current.isCrossRepository && current.headRefName) {
+    set.delete(current.headRefName)
+  }
+  return [...set].sort((a, b) => {
+    if (a === defaultBaseBranch.value) return -1
+    if (b === defaultBaseBranch.value) return 1
+    return a.localeCompare(b)
+  })
+})
+
+const baseBranchOptions = computed(() =>
+  availableBaseBranches.value.map((b) => ({ value: b, label: b })),
+)
+
+watch(
+  () => review.prKey,
+  () => {
+    baseBranches.value = []
+    defaultBaseBranch.value = null
+    hasLoadedBaseBranches.value = false
+    isLoadingBaseBranches.value = false
+    baseBranchLoadError.value = null
+    pendingBaseBranch.value = null
+    isChangingBase.value = false
+    baseBranchError.value = null
+  },
+)
+
+async function loadBaseBranchOptions() {
+  const current = pr.value
+  if (!current || hasLoadedBaseBranches.value || isLoadingBaseBranches.value) return
+  if (current.isMock) {
+    defaultBaseBranch.value = 'main'
+    baseBranches.value = DEMO_BASE_BRANCHES
+    hasLoadedBaseBranches.value = true
+    return
+  }
+  if (!auth.pat) {
+    baseBranchLoadError.value = 'GitHub PAT is required to load branches.'
+    return
+  }
+  const targetKey = review.prKey
+  isLoadingBaseBranches.value = true
+  baseBranchLoadError.value = null
+  try {
+    const ctx = await fetchRepoCreateContext(auth.pat, current.owner, current.repo)
+    if (review.prKey !== targetKey) return
+    defaultBaseBranch.value = ctx.defaultBranch
+    baseBranches.value = ctx.branches
+    hasLoadedBaseBranches.value = true
+  } catch (err) {
+    if (review.prKey !== targetKey) return
+    baseBranchLoadError.value = err instanceof Error ? err.message : 'Failed to load branches.'
+  } finally {
+    if (review.prKey === targetKey) {
+      isLoadingBaseBranches.value = false
+    }
+  }
+}
+
+function handleSelectBaseBranch(nextBase: string) {
+  const current = pr.value
+  if (!current || !nextBase || nextBase === current.baseRefName) {
+    pendingBaseBranch.value = null
+    baseBranchError.value = null
+    return
+  }
+  baseBranchError.value = null
+  pendingBaseBranch.value = nextBase
+}
+
+function cancelChangeBase() {
+  if (isChangingBase.value) return
+  pendingBaseBranch.value = null
+  baseBranchError.value = null
+}
+
+async function confirmChangeBase() {
+  const nextBase = pendingBaseBranch.value
+  if (!pr.value || !nextBase || isChangingBase.value) return
+  isChangingBase.value = true
+  baseBranchError.value = null
+  try {
+    await review.changePRBase(nextBase)
+    pendingBaseBranch.value = null
+  } catch (err) {
+    baseBranchError.value = err instanceof Error ? err.message : 'Failed to change base branch.'
+  } finally {
+    isChangingBase.value = false
+  }
+}
+
 watch(
   () => (pr.value ? `${pr.value.owner}/${pr.value.repo}#${pr.value.number}` : null),
   () => {
@@ -1099,13 +1218,40 @@ async function handleRerequestReviewer(reviewer: ReviewerSummary) {
             <span v-if="pr.updatedAt" class="whitespace-nowrap">updated {{ formatRelativeTime(pr.updatedAt) }}</span>
 
             <span
-              class="inline-flex max-w-full min-w-0 items-center gap-1 rounded-md border border-border bg-canvas px-2 py-0.5 font-mono text-[11px] text-ink-secondary"
+              class="inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-md border border-border bg-canvas py-0.5 text-[11px] font-mono text-ink-secondary"
+              :class="canChangeBase ? 'pr-0.5 pl-2' : 'px-2'"
               :title="`${pr.headRefName} → ${pr.baseRefName}`"
             >
               <GitBranch class="h-3 w-3 shrink-0 text-ink-faint" />
               <span class="min-w-0 truncate">{{ pr.headRefName }}</span>
-              <span class="shrink-0 text-ink-faint">→</span>
-              <span class="min-w-0 truncate">{{ pr.baseRefName }}</span>
+              <ArrowRight
+                class="h-3.5 w-3.5 shrink-0 text-ink-muted"
+                aria-hidden="true"
+              />
+              <SelectDropdown
+                v-if="canChangeBase"
+                class="shrink-0"
+                :model-value="pendingBaseBranch ?? pr.baseRefName"
+                :options="baseBranchOptions"
+                ariaLabel="Base branch"
+                size="xs"
+                surface="canvas"
+                align="left"
+                searchable
+                search-placeholder="Find branch…"
+                :empty-text="
+                  isLoadingBaseBranches
+                    ? 'Loading branches…'
+                    : baseBranchLoadError ?? 'No matching branches'
+                "
+                :busy="isLoadingBaseBranches || isChangingBase"
+                :disabled="isChangingBase"
+                label-class="font-mono"
+                menu-class="w-60"
+                @open="loadBaseBranchOptions"
+                @update:model-value="handleSelectBaseBranch"
+              />
+              <span v-else class="min-w-0 truncate">{{ pr.baseRefName }}</span>
             </span>
 
             <span class="font-mono text-[11px]">
@@ -1117,6 +1263,50 @@ async function handleRerequestReviewer(reviewer: ReviewerSummary) {
               </span>
             </span>
           </div>
+
+          <div
+            v-if="pendingBaseBranch"
+            class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-border bg-amber-soft/60 px-3 py-2 text-xs text-ink"
+            data-testid="confirm-change-base"
+          >
+            <div class="min-w-0 space-y-0.5">
+              <p class="font-medium">
+                Change base from
+                <code class="font-mono text-ink-secondary">{{ pr.baseRefName }}</code>
+                →
+                <code class="font-mono font-semibold text-ink">{{ pendingBaseBranch }}</code>?
+              </p>
+              <p class="text-[11px] text-ink-muted">
+                This retargets the pull request on GitHub and reloads the diff.
+              </p>
+              <p v-if="baseBranchError" class="text-[11px] text-crimson-text">
+                {{ baseBranchError }}
+              </p>
+            </div>
+            <div class="flex shrink-0 items-center gap-1.5">
+              <button
+                type="button"
+                class="rounded-md border border-border bg-canvas px-2.5 py-1 text-[11px] font-medium text-ink-secondary transition-colors hover:text-ink disabled:opacity-50"
+                :disabled="isChangingBase"
+                @click="cancelChangeBase"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                class="inline-flex items-center gap-1 rounded-md bg-terra px-2.5 py-1 text-[11px] font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-50"
+                :disabled="isChangingBase"
+                @click="confirmChangeBase"
+              >
+                <Loader2 v-if="isChangingBase" class="h-3 w-3 animate-spin" />
+                <span>Change base</span>
+              </button>
+            </div>
+          </div>
+
+          <p v-else-if="baseBranchLoadError" class="text-[11px] text-crimson-text">
+            {{ baseBranchLoadError }}
+          </p>
 
           <LocalCheckoutPanel v-if="checkoutTarget" :target="checkoutTarget" />
 

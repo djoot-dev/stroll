@@ -109,6 +109,26 @@ export async function updatePullRequestTitle(
   return data.updatePullRequest.pullRequest.title
 }
 
+export async function updatePullRequestBase(
+  pat: string,
+  pullRequestId: string,
+  baseRefName: string,
+): Promise<string> {
+  const mutation = `
+    mutation UpdatePullRequestBase($pullRequestId: ID!, $baseRefName: String!) {
+      updatePullRequest(input: { pullRequestId: $pullRequestId, baseRefName: $baseRefName }) {
+        pullRequest { baseRefName }
+      }
+    }
+  `
+  const data = await graphql<{ updatePullRequest: { pullRequest: { baseRefName: string } } }>(
+    pat,
+    mutation,
+    { pullRequestId, baseRefName },
+  )
+  return data.updatePullRequest.pullRequest.baseRefName
+}
+
 export async function closePullRequest(pat: string, pullRequestId: string): Promise<'CLOSED'> {
   const mutation = `
     mutation ClosePullRequest($pullRequestId: ID!) {
