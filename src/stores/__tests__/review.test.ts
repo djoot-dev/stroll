@@ -43,6 +43,9 @@ const updatePullRequestBodyMock = vi.fn<
 const updatePullRequestTitleMock = vi.fn<
   (pat: string, pullRequestId: string, title: string) => Promise<string>
 >(async (_pat, _id, title) => title)
+const updatePullRequestBaseMock = vi.fn<
+  (pat: string, pullRequestId: string, baseRefName: string) => Promise<string>
+>(async (_pat, _id, baseRefName) => baseRefName)
 const requestPullRequestReviewersMock = vi.fn(
   async (_pat: string, _owner: string, _repo: string, _number: number, reviewers: string[]) =>
     reviewers.map((login) => ({ type: 'user' as const, login, avatarUrl: '' })),
@@ -127,6 +130,8 @@ vi.mock('@/services/github', async (importOriginal) => {
       updatePullRequestBodyMock(pat, pullRequestId, body),
     updatePullRequestTitle: (pat: string, pullRequestId: string, title: string) =>
       updatePullRequestTitleMock(pat, pullRequestId, title),
+    updatePullRequestBase: (pat: string, pullRequestId: string, baseRefName: string) =>
+      updatePullRequestBaseMock(pat, pullRequestId, baseRefName),
     requestPullRequestReviewers: (
       pat: string,
       owner: string,
@@ -1408,6 +1413,131 @@ describe('useReviewStore editPRTitle', () => {
 
     await expect(store.editPRTitle('Denied title')).rejects.toThrow('Resource not accessible')
     expect(store.pr?.title).toBe('Original title')
+  })
+})
+
+describe('useReviewStore changePRBase', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.stubGlobal('localStorage', createMemoryStorage())
+    fetchPullRequestMock.mockReset()
+    updatePullRequestBaseMock.mockClear()
+  })
+
+  it('updates the base branch locally in demo mode without calling GitHub', async () => {
+    const store = useReviewStore()
+    await store.loadMockPR()
+
+    await store.changePRBase('  develop  ')
+
+    expect(store.pr?.baseRefName).toBe('develop')
+    expect(updatePullRequestBaseMock).not.toHaveBeenCalled()
+  })
+
+  it('calls GitHub, updates recent PRs, and reloads the PR against the new base', async () => {
+    const initial = makePR({
+      id: 'PR_node_base_1',
+      owner: 'acme',
+      repo: 'stroll',
+      number: 25,
+      baseRefName: 'main',
+      headRefName: 'feat/retarget',
+      baseRefOid: 'old-base',
+    })
+    const reloaded = makePR({
+      id: 'PR_node_base_1',
+      owner: 'acme',
+      repo: 'stroll',
+      number: 25,
+      baseRefName: 'develop',
+      headRefName: 'feat/retarget',
+      baseRefOid: 'new-base',
+    })
+    fetchPullRequestMock.mockResolvedValueOnce(initial).mockResolvedValueOnce(reloaded)
+    updatePullRequestBaseMock.mockResolvedValueOnce('develop')
+
+    const auth = useAuthStore()
+    auth.pat = 'ghp_test_token'
+    const store = useReviewStore()
+    await store.loadPRByRepo('acme', 'stroll', 25)
+
+    await store.changePRBase('develop')
+
+    expect(updatePullRequestBaseMock).toHaveBeenCalledWith(
+      'ghp_test_token',
+      'PR_node_base_1',
+      'develop',
+    )
+    expect(fetchPullRequestMock).toHaveBeenCalledTimes(2)
+    expect(store.pr?.baseRefName).toBe('develop')
+    expect(store.pr?.baseRefOid).toBe('new-base')
+    expect(store.recentPRs.find((r) => r.summary.number === 25)?.summary.baseRefName).toBe(
+      'develop',
+    )
+  })
+
+  it('skips calling GitHub when the base branch is unchanged', async () => {
+    fetchPullRequestMock.mockResolvedValueOnce(
+      makePR({ owner: 'acme', repo: 'stroll', number: 26, baseRefName: 'main' }),
+    )
+    const auth = useAuthStore()
+    auth.pat = 'ghp_test_token'
+    const store = useReviewStore()
+    await store.loadPRByRepo('acme', 'stroll', 26)
+
+    await store.changePRBase('  main  ')
+
+    expect(updatePullRequestBaseMock).not.toHaveBeenCalled()
+    expect(fetchPullRequestMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('rejects changing base on closed PRs or matching head branch in the same repo', async () => {
+    fetchPullRequestMock.mockResolvedValueOnce(
+      makePR({
+        owner: 'acme',
+        repo: 'stroll',
+        number: 27,
+        state: 'CLOSED',
+        baseRefName: 'main',
+      }),
+    )
+    const auth = useAuthStore()
+    auth.pat = 'ghp_test_token'
+    const store = useReviewStore()
+    await store.loadPRByRepo('acme', 'stroll', 27)
+
+    await expect(store.changePRBase('develop')).rejects.toThrow('open pull requests')
+    expect(updatePullRequestBaseMock).not.toHaveBeenCalled()
+
+    fetchPullRequestMock.mockResolvedValueOnce(
+      makePR({
+        owner: 'acme',
+        repo: 'stroll',
+        number: 28,
+        state: 'OPEN',
+        baseRefName: 'main',
+        headRefName: 'feat/same',
+        isCrossRepository: false,
+      }),
+    )
+    await store.loadPRByRepo('acme', 'stroll', 28)
+
+    await expect(store.changePRBase('feat/same')).rejects.toThrow('cannot match the head branch')
+    expect(updatePullRequestBaseMock).not.toHaveBeenCalled()
+  })
+
+  it('keeps the previous base branch when GitHub rejects the update', async () => {
+    fetchPullRequestMock.mockResolvedValueOnce(
+      makePR({ owner: 'acme', repo: 'stroll', number: 29, baseRefName: 'main' }),
+    )
+    updatePullRequestBaseMock.mockRejectedValueOnce(new Error('Base ref does not exist'))
+    const auth = useAuthStore()
+    auth.pat = 'ghp_test_token'
+    const store = useReviewStore()
+    await store.loadPRByRepo('acme', 'stroll', 29)
+
+    await expect(store.changePRBase('missing')).rejects.toThrow('Base ref does not exist')
+    expect(store.pr?.baseRefName).toBe('main')
   })
 })
 
