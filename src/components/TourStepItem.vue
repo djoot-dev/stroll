@@ -16,6 +16,7 @@ withDefaults(
     active: boolean
     reviewed: boolean
     pinned?: boolean
+    mechanicalOnly?: boolean
     updatedSinceLastReview?: boolean
     unresolvedCount?: number
     commentCount?: number
@@ -25,6 +26,7 @@ withDefaults(
   }>(),
   {
     pinned: false,
+    mechanicalOnly: false,
     updatedSinceLastReview: false,
     unresolvedCount: 0,
     commentCount: 0,
@@ -155,6 +157,14 @@ function dirOnly(path: string): string {
             :class="LAYER_META[step.layer].badgeClass"
           >
             {{ LAYER_META[step.layer].shortLabel }}
+          </span>
+          <span
+            v-if="mechanicalOnly"
+            data-step-mechanical-badge
+            class="shrink-0 rounded border border-sage-border bg-sage-soft/70 px-1 py-0.2 font-mono text-[9px] font-semibold text-sage-text"
+            title="Mechanical changes only (formatting or import order)"
+          >
+            ≈ FORMAT
           </span>
           <span class="truncate">{{ dirOnly(step.file.path) || '.' }}</span>
         </div>

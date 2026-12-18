@@ -149,6 +149,11 @@ const segments = computed(() =>
   }),
 )
 
+function equivalenceForSegment(seg: DiffSegment) {
+  if (seg.kind !== 'hunk') return null
+  return review.equivalenceByPath.get(props.step.file.path)?.byHunkId.get(seg.id) ?? null
+}
+
 const markdownPlainImageContext = computed(() => {
   const isDeleted = props.step.file.status === 'deleted'
   return {
@@ -1526,6 +1531,7 @@ defineExpose({
                 :key="seg.id"
                 :segment="seg"
                 :expanded="expandedGaps.has(seg.id)"
+                :equivalence="equivalenceForSegment(seg)"
                 :can-preview-markdown="canPreviewMarkdown"
                 :use-split-view="useSplitView"
                 :split-rows="splitRowsBySegmentId.get(seg.id) ?? []"

@@ -62,6 +62,8 @@ import {
   togglePinRecentPR as togglePinRecentPRItem,
 } from '@/services/inbox'
 import { detectMovedCode } from '@/services/movedCode'
+import { analyzeFileEquivalence, type FileEquivalenceResult } from '@/services/astEquivalence'
+import { buildDiffSegments } from '@/services/diffParser'
 import {
   clearDiskPRCache,
   listDiskPRCacheKeys,
@@ -280,6 +282,35 @@ export const useReviewStore = defineStore('review', () => {
 
   const movedCodeIndex = computed(() =>
     detectMovedCode(filteredFiles.value ?? pr.value?.files ?? []),
+  )
+
+  const equivalenceByPath = ref<Map<string, FileEquivalenceResult>>(new Map())
+  let equivalenceSeq = 0
+
+  watch(
+    () => filteredFiles.value ?? pr.value?.files ?? [],
+    (files) => {
+      const seq = ++equivalenceSeq
+      if (files.length === 0) {
+        equivalenceByPath.value = new Map()
+        return
+      }
+      void Promise.all(
+        files.map(async (file) => {
+          const segments = buildDiffSegments(file)
+          const res = await analyzeFileEquivalence(file, segments)
+          return [file.path, res] as const
+        }),
+      ).then((entries) => {
+        if (seq !== equivalenceSeq) return
+        const next = new Map<string, FileEquivalenceResult>()
+        for (const [path, res] of entries) {
+          if (res.supported) next.set(path, res)
+        }
+        equivalenceByPath.value = next
+      })
+    },
+    { immediate: true },
   )
 
   const tourSteps = computed<TourStep[]>(() => {
@@ -2601,6 +2632,7 @@ export const useReviewStore = defineStore('review', () => {
     showFinishModal,
     prKey,
     movedCodeIndex,
+    equivalenceByPath,
     tourSteps,
     currentStep,
     reviewedCount,

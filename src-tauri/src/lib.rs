@@ -14,6 +14,7 @@ pub fn run() {
             commands::get_runtime_info,
             commands::open_in_local_editor,
             commands::ast::resolve_repo_symbol,
+            commands::ast_equiv::analyze_ast_equivalence,
             commands::checkout::git_checkout_pr,
             commands::checkout::git_local_status,
             commands::csharp_index::index_csharp_types,

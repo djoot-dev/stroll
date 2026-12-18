@@ -1,4 +1,5 @@
 pub mod ast;
+pub mod ast_equiv;
 pub mod checkout;
 pub mod csharp_index;
 pub mod gh;

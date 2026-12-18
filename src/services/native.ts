@@ -608,3 +608,41 @@ export async function gitPushBranch(
     request: { repoPath, branch, setUpstream },
   })
 }
+
+export interface HunkLineInput {
+  id: string
+  oldLines: number[]
+  newLines: number[]
+}
+
+export interface AnalyzeAstEquivalenceRequest {
+  path: string
+  baseContent: string
+  headContent: string
+  hunks: HunkLineInput[]
+}
+
+export type AstEquivalenceKind = 'none' | 'format_only' | 'import_order'
+
+export interface HunkEquivalenceResult {
+  id: string
+  kind: AstEquivalenceKind
+  reason: string | null
+}
+
+export interface AnalyzeAstEquivalenceResponse {
+  supported: boolean
+  fileMechanicalOnly: boolean
+  hunks: HunkEquivalenceResult[]
+}
+
+export async function analyzeAstEquivalenceNative(
+  request: AnalyzeAstEquivalenceRequest,
+): Promise<AnalyzeAstEquivalenceResponse | null> {
+  if (!isTauriRuntime()) return null
+  try {
+    return await invoke<AnalyzeAstEquivalenceResponse>('analyze_ast_equivalence', { request })
+  } catch {
+    return null
+  }
+}
