@@ -11,7 +11,7 @@ import {
   SquareCode,
   Strikethrough,
 } from '@lucide/vue'
-import { computed, nextTick, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useCommentAutocomplete } from '@/composables/useCommentAutocomplete'
 import {
   applyMarkdownFormat,
@@ -39,6 +39,7 @@ const props = withDefaults(
     autofocus?: boolean
     autocomplete?: boolean
     stopEscPropagation?: boolean
+    autoResize?: boolean
   }>(),
   {
     placeholder: '',
@@ -50,6 +51,7 @@ const props = withDefaults(
     autofocus: false,
     autocomplete: true,
     stopEscPropagation: true,
+    autoResize: false,
   },
 )
 
@@ -81,6 +83,40 @@ const resolvedMinHeightClass = computed(() => {
   if (props.rows >= 3) return 'min-h-[76px]'
   return 'min-h-[56px]'
 })
+
+function syncTextareaHeight() {
+  const el = textareaRef.value
+  if (!el) return
+  if (!props.autoResize) {
+    el.style.height = ''
+    return
+  }
+
+  // Preserve ancestor scroll positions while collapsing height to 'auto' to measure scrollHeight.
+  const scrollSnapshots: Array<{ node: HTMLElement; top: number }> = []
+  let parent = el.parentElement
+  while (parent) {
+    if (parent.scrollTop > 0) {
+      scrollSnapshots.push({ node: parent, top: parent.scrollTop })
+    }
+    parent = parent.parentElement
+  }
+  const winScrollY = typeof window !== 'undefined' ? window.scrollY : 0
+
+  const borderHeight = Math.max(0, el.offsetHeight - el.clientHeight)
+  el.style.height = 'auto'
+  const nextHeight = el.scrollHeight + borderHeight
+  if (nextHeight > 0) {
+    el.style.height = `${nextHeight}px`
+  }
+
+  for (const snap of scrollSnapshots) {
+    snap.node.scrollTop = snap.top
+  }
+  if (typeof window !== 'undefined' && window.scrollY !== winScrollY) {
+    window.scrollTo(window.scrollX, winScrollY)
+  }
+}
 
 function onTextareaInput() {
   emit('input', modelValue.value)
@@ -249,15 +285,73 @@ function getSelectionRange(): { start?: number; end?: number } {
   return { start: el.selectionStart, end: el.selectionEnd }
 }
 
+let resizeObserver: ResizeObserver | null = null
+let lastObservedWidth = 0
+
+watch(modelValue, () => {
+  if (!props.autoResize || preview.value) return
+  void nextTick(syncTextareaHeight)
+})
+
+watch(preview, (isPreview) => {
+  if (!isPreview && props.autoResize) {
+    void nextTick(syncTextareaHeight)
+  }
+})
+
+watch(
+  () => props.autoResize,
+  () => {
+    void nextTick(syncTextareaHeight)
+  },
+)
+
+watch(
+  textareaRef,
+  (el) => {
+    resizeObserver?.disconnect()
+    resizeObserver = null
+    if (!el) return
+    if (props.autoResize) {
+      syncTextareaHeight()
+    }
+    if (typeof ResizeObserver !== 'undefined') {
+      lastObservedWidth = el.clientWidth
+      resizeObserver = new ResizeObserver((entries) => {
+        const entry = entries[0]
+        if (!entry) return
+        const width = entry.target.clientWidth
+        if (width !== lastObservedWidth) {
+          lastObservedWidth = width
+          if (props.autoResize && !preview.value) {
+            syncTextareaHeight()
+          }
+        }
+      })
+      resizeObserver.observe(el)
+    }
+  },
+  { flush: 'post' },
+)
+
 onMounted(() => {
+  if (props.autoResize && !preview.value) {
+    syncTextareaHeight()
+  }
   if (props.autofocus) {
     void focusWrite()
   }
 })
 
+onBeforeUnmount(() => {
+  resizeObserver?.disconnect()
+  resizeObserver = null
+})
+
 defineExpose({
   focusWrite,
   getSelectionRange,
+  syncTextareaHeight,
   textareaRef,
 })
 </script>
@@ -424,8 +518,12 @@ defineExpose({
       v-model="modelValue"
       :rows="props.rows"
       :placeholder="props.placeholder"
-      class="w-full resize-y rounded-xl border border-border bg-canvas-inset px-3 py-2 text-xs text-ink placeholder:text-ink-faint focus:border-terra-border focus:outline-none"
-      :class="[resolvedMinHeightClass, props.textareaClass]"
+      class="w-full rounded-xl border border-border bg-canvas-inset px-3 py-2 text-xs text-ink placeholder:text-ink-faint focus:border-terra-border focus:outline-none"
+      :class="[
+        props.autoResize ? 'resize-none overflow-hidden' : 'resize-y',
+        resolvedMinHeightClass,
+        props.textareaClass,
+      ]"
       @input="onTextareaInput"
       @click="onTextareaClick"
       @paste="onTextareaPaste"

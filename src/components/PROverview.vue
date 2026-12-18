@@ -1514,6 +1514,7 @@ async function handleRerequestReviewer(reviewer: ReviewerSummary) {
           v-model="descriptionDraft"
           :rows="10"
           autofocus
+          auto-resize
           textarea-class="font-mono leading-relaxed"
           placeholder="Describe this Pull Request…"
           @submit="handleSaveDescription"
