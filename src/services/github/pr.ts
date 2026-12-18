@@ -202,6 +202,8 @@ function mapFileStatus(status: string): FileChangeStatus {
 /**
  * Fetches full base & head blob contents for changed files in batches using GraphQL aliases.
  */
+const MAX_BLOB_BATCH_CONCURRENCY = 5
+
 async function fetchFileContentsBatch(
   pat: string,
   owner: string,
@@ -212,51 +214,128 @@ async function fetchFileContentsBatch(
 ): Promise<Map<string, { base: string | null; head: string | null; isBinary: boolean }>> {
   const result = new Map<string, { base: string | null; head: string | null; isBinary: boolean }>()
   const chunkSize = 20
-
+  const chunks: RestPRFile[][] = []
   for (let i = 0; i < files.length; i += chunkSize) {
-    const chunk = files.slice(i, i + chunkSize)
-    const fields: string[] = []
-
-    chunk.forEach((f, idx) => {
-      const status = mapFileStatus(f.status)
-      if (status !== 'added') {
-        const basePath = f.previous_filename ?? f.filename
-        const expr = `${baseOid}:${basePath}`.replace(/"/g, '\\"')
-        fields.push(`b_${idx}: object(expression: "${expr}") { ... on Blob { text isBinary } }`)
-      }
-      if (status !== 'deleted') {
-        const expr = `${headOid}:${f.filename}`.replace(/"/g, '\\"')
-        fields.push(`h_${idx}: object(expression: "${expr}") { ... on Blob { text isBinary } }`)
-      }
-    })
-
-    if (fields.length === 0) continue
-
-    const query = `
-      query FileContents($owner: String!, $repo: String!) {
-        repository(owner: $owner, name: $repo) {
-          ${fields.join('\n')}
-        }
-      }
-    `
-
-    interface BlobResp {
-      repository: Record<string, { text?: string | null; isBinary?: boolean } | null>
-    }
-
-    const data = await graphql<BlobResp>(pat, query, { owner, repo })
-    chunk.forEach((f, idx) => {
-      const baseBlob = data.repository[`b_${idx}`]
-      const headBlob = data.repository[`h_${idx}`]
-      result.set(f.filename, {
-        base: baseBlob?.text ?? null,
-        head: headBlob?.text ?? null,
-        isBinary: Boolean(baseBlob?.isBinary || headBlob?.isBinary),
-      })
-    })
+    chunks.push(files.slice(i, i + chunkSize))
   }
 
+  let nextChunkIndex = 0
+  const workerCount = Math.min(MAX_BLOB_BATCH_CONCURRENCY, chunks.length)
+
+  async function runWorker(): Promise<void> {
+    while (nextChunkIndex < chunks.length) {
+      const chunk = chunks[nextChunkIndex++]!
+      const fields: string[] = []
+
+      chunk.forEach((f, idx) => {
+        const status = mapFileStatus(f.status)
+        if (status !== 'added') {
+          const basePath = f.previous_filename ?? f.filename
+          const expr = `${baseOid}:${basePath}`.replace(/"/g, '\\"')
+          fields.push(`b_${idx}: object(expression: "${expr}") { ... on Blob { text isBinary } }`)
+        }
+        if (status !== 'deleted') {
+          const expr = `${headOid}:${f.filename}`.replace(/"/g, '\\"')
+          fields.push(`h_${idx}: object(expression: "${expr}") { ... on Blob { text isBinary } }`)
+        }
+      })
+
+      if (fields.length === 0) continue
+
+      const query = `
+        query FileContents($owner: String!, $repo: String!) {
+          repository(owner: $owner, name: $repo) {
+            ${fields.join('\n')}
+          }
+        }
+      `
+
+      interface BlobResp {
+        repository: Record<string, { text?: string | null; isBinary?: boolean } | null>
+      }
+
+      const data = await graphql<BlobResp>(pat, query, { owner, repo })
+      chunk.forEach((f, idx) => {
+        const baseBlob = data.repository[`b_${idx}`]
+        const headBlob = data.repository[`h_${idx}`]
+        result.set(f.filename, {
+          base: baseBlob?.text ?? null,
+          head: headBlob?.text ?? null,
+          isBinary: Boolean(baseBlob?.isBinary || headBlob?.isBinary),
+        })
+      })
+    }
+  }
+
+  await Promise.all(Array.from({ length: workerCount }, () => runWorker()))
+
   return result
+}
+
+async function loadFileContentsMap(
+  pat: string,
+  owner: string,
+  repo: string,
+  baseOid: string,
+  headOid: string,
+  blobEligibleFiles: RestPRFile[],
+  localRepoPath?: string | null,
+): Promise<Map<string, { base: string | null; head: string | null; isBinary: boolean }>> {
+  const contentsMap = new Map<
+    string,
+    { base: string | null; head: string | null; isBinary: boolean }
+  >()
+  let remainingFiles = blobEligibleFiles
+
+  if (localRepoPath && isTauriRuntime() && blobEligibleFiles.length > 0) {
+    const specs: GitBlobSpec[] = []
+    const specTargets: Array<{ filename: string; side: 'base' | 'head'; idx: number }> = []
+
+    for (const f of blobEligibleFiles) {
+      const status = mapFileStatus(f.status)
+      if (status !== 'added') {
+        specTargets.push({ filename: f.filename, side: 'base', idx: specs.length })
+        specs.push({ oid: baseOid, path: f.previous_filename ?? f.filename })
+      }
+      if (status !== 'deleted') {
+        specTargets.push({ filename: f.filename, side: 'head', idx: specs.length })
+        specs.push({ oid: headOid, path: f.filename })
+      }
+    }
+
+    const localBlobs = await gitReadBlobs(localRepoPath, specs)
+    if (localBlobs) {
+      const missingFiles = new Set<string>()
+      for (const f of blobEligibleFiles) {
+        contentsMap.set(f.filename, { base: null, head: null, isBinary: false })
+      }
+      for (const target of specTargets) {
+        const text = localBlobs[target.idx] ?? null
+        if (text === null) {
+          missingFiles.add(target.filename)
+        } else {
+          contentsMap.get(target.filename)![target.side] = text
+        }
+      }
+      remainingFiles = blobEligibleFiles.filter((f) => missingFiles.has(f.filename))
+    }
+  }
+
+  if (remainingFiles.length > 0) {
+    const remoteMap = await fetchFileContentsBatch(
+      pat,
+      owner,
+      repo,
+      baseOid,
+      headOid,
+      remainingFiles,
+    )
+    for (const [k, v] of remoteMap.entries()) {
+      contentsMap.set(k, v)
+    }
+  }
+
+  return contentsMap
 }
 
 export interface FileHistoryTarget {
@@ -881,8 +960,13 @@ export async function fetchPullRequest(
     throw new Error(`Pull Request ${owner}/${repo}#${number} not found`)
   }
 
-  // Paginate remaining commits, reviewThreads & file viewed states if truncated
-  const [extraCommits, extraThreads, extraFileViewed] = await Promise.all([
+  // Avoid fetching full text blobs for binary or generated/lockfiles where unnecessary
+  const blobEligibleFiles = restFiles.filter(
+    (rf) => !isBinaryFilePath(rf.filename) && !isGeneratedOrLockfile(rf.filename),
+  )
+
+  // Overlap GraphQL pagination with hybrid local-first / batched remote blob loading
+  const [extraCommits, extraThreads, extraFileViewed, contentsMap] = await Promise.all([
     pr.commits.pageInfo?.hasNextPage && pr.commits.pageInfo.endCursor
       ? fetchRemainingCommits(pat, owner, repo, number, pr.commits.pageInfo.endCursor)
       : Promise.resolve([] as RawCommitNode[]),
@@ -892,73 +976,21 @@ export async function fetchPullRequest(
     pr.files?.pageInfo?.hasNextPage && pr.files.pageInfo.endCursor
       ? fetchRemainingFileViewedStates(pat, owner, repo, number, pr.files.pageInfo.endCursor)
       : Promise.resolve([] as RawFileViewedNode[]),
+    loadFileContentsMap(
+      pat,
+      owner,
+      repo,
+      pr.baseRefOid,
+      pr.headRefOid,
+      blobEligibleFiles,
+      localRepoPath,
+    ),
   ])
 
   const viewedStateMap = new Map<string, FileViewedState>()
   for (const node of [...(pr.files?.nodes ?? []), ...extraFileViewed]) {
     if (node?.path && node.viewerViewedState) {
       viewedStateMap.set(node.path, node.viewerViewedState)
-    }
-  }
-
-  // Avoid fetching full text blobs for binary or generated/lockfiles where unnecessary
-  const blobEligibleFiles = restFiles.filter(
-    (rf) => !isBinaryFilePath(rf.filename) && !isGeneratedOrLockfile(rf.filename),
-  )
-
-  // Hybrid local-first blob loading: read from linked local git checkout when available,
-  // and fall back to GitHub GraphQL only for missing blobs.
-  const contentsMap = new Map<
-    string,
-    { base: string | null; head: string | null; isBinary: boolean }
-  >()
-  let remainingFiles = blobEligibleFiles
-
-  if (localRepoPath && isTauriRuntime() && blobEligibleFiles.length > 0) {
-    const specs: GitBlobSpec[] = []
-    const specTargets: Array<{ filename: string; side: 'base' | 'head'; idx: number }> = []
-
-    for (const f of blobEligibleFiles) {
-      const status = mapFileStatus(f.status)
-      if (status !== 'added') {
-        specTargets.push({ filename: f.filename, side: 'base', idx: specs.length })
-        specs.push({ oid: pr.baseRefOid, path: f.previous_filename ?? f.filename })
-      }
-      if (status !== 'deleted') {
-        specTargets.push({ filename: f.filename, side: 'head', idx: specs.length })
-        specs.push({ oid: pr.headRefOid, path: f.filename })
-      }
-    }
-
-    const localBlobs = await gitReadBlobs(localRepoPath, specs)
-    if (localBlobs) {
-      const missingFiles = new Set<string>()
-      for (const f of blobEligibleFiles) {
-        contentsMap.set(f.filename, { base: null, head: null, isBinary: false })
-      }
-      for (const target of specTargets) {
-        const text = localBlobs[target.idx] ?? null
-        if (text === null) {
-          missingFiles.add(target.filename)
-        } else {
-          contentsMap.get(target.filename)![target.side] = text
-        }
-      }
-      remainingFiles = blobEligibleFiles.filter((f) => missingFiles.has(f.filename))
-    }
-  }
-
-  if (remainingFiles.length > 0) {
-    const remoteMap = await fetchFileContentsBatch(
-      pat,
-      owner,
-      repo,
-      pr.baseRefOid,
-      pr.headRefOid,
-      remainingFiles,
-    )
-    for (const [k, v] of remoteMap.entries()) {
-      contentsMap.set(k, v)
     }
   }
 

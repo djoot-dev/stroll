@@ -66,7 +66,11 @@ import {
   togglePinRecentPR as togglePinRecentPRItem,
 } from '@/services/inbox'
 import { detectMovedCode } from '@/services/movedCode'
-import { analyzeFileEquivalence, type FileEquivalenceResult } from '@/services/astEquivalence'
+import {
+  analyzeFileEquivalence,
+  isAstEquivalenceSupported,
+  type FileEquivalenceResult,
+} from '@/services/astEquivalence'
 import { buildDiffSegments } from '@/services/diffParser'
 import {
   clearDiskPRCache,
@@ -304,30 +308,67 @@ export const useReviewStore = defineStore('review', () => {
   )
 
   const equivalenceByPath = ref<Map<string, FileEquivalenceResult>>(new Map())
+  const EQUIVALENCE_BATCH_SIZE = 4
   let equivalenceSeq = 0
+  let equivalencePendingPaths = new Set<string>()
+  let equivalenceTimer: ReturnType<typeof setTimeout> | null = null
+
+  function isEquivalenceEligible(file: PRFile): boolean {
+    return (
+      !file.isBinary &&
+      Boolean(file.baseContent) &&
+      Boolean(file.headContent) &&
+      isAstEquivalenceSupported(file.path)
+    )
+  }
+
+  async function computeAndStoreEquivalence(file: PRFile, seq: number): Promise<void> {
+    if (seq !== equivalenceSeq || !isEquivalenceEligible(file)) return
+    const segments = buildDiffSegments(file)
+    const res = await analyzeFileEquivalence(file, segments)
+    if (seq !== equivalenceSeq || !res.supported) return
+    const next = new Map(equivalenceByPath.value)
+    next.set(file.path, res)
+    equivalenceByPath.value = next
+  }
 
   watch(
     () => filteredFiles.value ?? pr.value?.files ?? [],
     (files) => {
       const seq = ++equivalenceSeq
-      if (files.length === 0) {
-        equivalenceByPath.value = new Map()
-        return
+      if (equivalenceTimer !== null) {
+        clearTimeout(equivalenceTimer)
+        equivalenceTimer = null
       }
-      void Promise.all(
-        files.map(async (file) => {
-          const segments = buildDiffSegments(file)
-          const res = await analyzeFileEquivalence(file, segments)
-          return [file.path, res] as const
-        }),
-      ).then((entries) => {
-        if (seq !== equivalenceSeq) return
-        const next = new Map<string, FileEquivalenceResult>()
-        for (const [path, res] of entries) {
-          if (res.supported) next.set(path, res)
-        }
-        equivalenceByPath.value = next
-      })
+      equivalenceByPath.value = new Map()
+      const eligible = files.filter(isEquivalenceEligible)
+      equivalencePendingPaths = new Set(eligible.map((f) => f.path))
+      if (eligible.length === 0) return
+
+      let cursor = 0
+      const scheduleNextBatch = () => {
+        equivalenceTimer = setTimeout(() => {
+          equivalenceTimer = null
+          if (seq !== equivalenceSeq) return
+
+          const batch: PRFile[] = []
+          while (cursor < eligible.length && batch.length < EQUIVALENCE_BATCH_SIZE) {
+            const candidate = eligible[cursor++]!
+            if (equivalencePendingPaths.delete(candidate.path)) {
+              batch.push(candidate)
+            }
+          }
+
+          if (batch.length === 0) return
+          void Promise.all(batch.map((file) => computeAndStoreEquivalence(file, seq))).then(() => {
+            if (seq === equivalenceSeq && cursor < eligible.length) {
+              scheduleNextBatch()
+            }
+          })
+        }, 0)
+      }
+
+      scheduleNextBatch()
     },
     { immediate: true },
   )
@@ -361,6 +402,13 @@ export const useReviewStore = defineStore('review', () => {
   const currentStep = computed<TourStep | null>(
     () => tourSteps.value[currentStepIndex.value] ?? null,
   )
+
+  watch([activeView, currentStep], ([view, step]) => {
+    if (view !== 'step' || !step) return
+    if (equivalencePendingPaths.delete(step.file.path)) {
+      void computeAndStoreEquivalence(step.file, equivalenceSeq)
+    }
+  })
 
   const reviewedCount = computed(() => {
     const validPaths = new Set(tourSteps.value.map((s) => s.file.path))
@@ -779,7 +827,7 @@ export const useReviewStore = defineStore('review', () => {
       if (!data.isMock) {
         cachePR(key, data, { persistToDisk: options?.persistToDisk })
         recentPRs.value = recordRecentPR(recentPRs.value, summarizePullRequest(data))
-        await saveRecentPRs(recentPRs.value)
+        void saveRecentPRs(recentPRs.value)
       }
 
       screen.value = 'review'
@@ -827,7 +875,7 @@ export const useReviewStore = defineStore('review', () => {
       prError.value = `Invalid GitHub PR URL. Expected format: https://${settings.githubHost}/owner/repo/pull/123`
       return false
     }
-    return loadPRByRepo(parsed.owner, parsed.repo, parsed.number)
+    return loadPRByRepo(parsed.owner, parsed.repo, parsed.number, { preferCache: true })
   }
 
   async function loadPRByRepo(

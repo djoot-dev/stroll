@@ -5,6 +5,7 @@ import {
   detectLanguage,
   fetchFileCommitHistory,
   fetchOpenRepoPRsForStack,
+  fetchPullRequest,
   fetchRestPRFiles,
   getGitHubEndpoints,
   isBinaryFilePath,
@@ -548,5 +549,105 @@ describe('fetchOpenRepoPRsForStack pagination', () => {
         viewerHasReacted: false,
       },
     ])
+  })
+})
+
+describe('fetchPullRequest blob batch concurrency', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('fetches multiple file content chunks concurrently and hydrates all files', async () => {
+    const fileCount = 45
+    const restFiles = Array.from({ length: fileCount }, (_, idx) => ({
+      sha: `sha_${idx}`,
+      filename: `src/file_${idx}.ts`,
+      status: 'modified',
+      additions: 1,
+      deletions: 1,
+      patch: `@@ -1,1 +1,1 @@\n-old ${idx}\n+new ${idx}`,
+    }))
+
+    let inFlightBlobRequests = 0
+    let maxConcurrentBlobRequests = 0
+
+    vi.spyOn(httpModule, 'httpFetch').mockImplementation(async (url, init) => {
+      const target = String(url)
+      if (target.includes('/pulls/7/files')) {
+        return new Response(JSON.stringify(restFiles), { status: 200 })
+      }
+
+      const body = JSON.parse(String(init?.body ?? '{}')) as { query?: string }
+      const query = body.query ?? ''
+
+      if (query.includes('query PullRequestDetails')) {
+        return new Response(
+          JSON.stringify({
+            data: {
+              repository: {
+                viewerPermission: 'WRITE',
+                pullRequest: {
+                  id: 'pr_7',
+                  number: 7,
+                  title: 'Large PR',
+                  body: '',
+                  url: 'https://github.com/acme/stroll/pull/7',
+                  state: 'OPEN',
+                  isDraft: false,
+                  mergeable: 'MERGEABLE',
+                  reviewDecision: null,
+                  createdAt: '2026-12-01T00:00:00Z',
+                  updatedAt: '2026-12-01T00:00:00Z',
+                  baseRefName: 'main',
+                  headRefName: 'feat/large',
+                  isCrossRepository: false,
+                  baseRefOid: 'base123',
+                  headRefOid: 'head456',
+                  author: { login: 'alice', avatarUrl: '' },
+                  labels: { nodes: [] },
+                  reviewRequests: { nodes: [] },
+                  commits: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
+                  headCommit: { nodes: [] },
+                  pendingReviews: { nodes: [] },
+                  reviews: { nodes: [] },
+                  comments: { nodes: [] },
+                  reviewThreads: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
+                  files: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
+                },
+              },
+            },
+          }),
+          { status: 200 },
+        )
+      }
+
+      if (query.includes('query FileContents')) {
+        inFlightBlobRequests += 1
+        maxConcurrentBlobRequests = Math.max(maxConcurrentBlobRequests, inFlightBlobRequests)
+        await new Promise((resolve) => setTimeout(resolve, 10))
+        inFlightBlobRequests -= 1
+
+        const repository: Record<string, { text: string; isBinary: boolean }> = {}
+        const matches = query.matchAll(/([bh]_\d+):\s*object\(expression:\s*"[^:]+:([^"]+)"\)/g)
+        for (const m of matches) {
+          const alias = m[1]!
+          const filePath = m[2]!
+          const side = alias.startsWith('b_') ? 'old' : 'new'
+          repository[alias] = { text: `${side} content for ${filePath}`, isBinary: false }
+        }
+
+        return new Response(JSON.stringify({ data: { repository } }), { status: 200 })
+      }
+
+      throw new Error(`Unexpected request: ${target}`)
+    })
+
+    const pr = await fetchPullRequest('ghp_test', 'acme', 'stroll', 7)
+    expect(maxConcurrentBlobRequests).toBe(3)
+    expect(pr.files).toHaveLength(fileCount)
+    expect(pr.files[0]?.baseContent).toBe('old content for src/file_0.ts')
+    expect(pr.files[0]?.headContent).toBe('new content for src/file_0.ts')
+    expect(pr.files[44]?.baseContent).toBe('old content for src/file_44.ts')
+    expect(pr.files[44]?.headContent).toBe('new content for src/file_44.ts')
   })
 })
