@@ -1794,6 +1794,69 @@ describe('useReviewStore incremental re-review (since last review)', () => {
     expect(store.sinceLastReviewPaths).toBeNull()
   })
 
+  it('filters out merge/rebase noise in since-last-review delta and uses review commitOid after rebase', async () => {
+    useAuthStore().pat = 'ghp_test_token'
+    useAuthStore().viewer = { login: 'reviewer', avatarUrl: '' }
+
+    const pr = makePR({
+      owner: 'acme',
+      repo: 'stroll',
+      number: 99,
+      headRefOid: 'sha_rebased',
+      commits: [
+        {
+          oid: 'sha_rebased',
+          shortOid: 'sha_reb',
+          messageHeadline: 'feat: rebased commit',
+          authorName: 'Author',
+          committedDate: '2026-12-05T12:00:00Z',
+        },
+      ],
+      reviews: [
+        {
+          id: 'rev_1',
+          author: { login: 'reviewer', avatarUrl: '' },
+          state: 'CHANGES_REQUESTED',
+          body: 'Please fix',
+          submittedAt: '2026-12-01T12:00:00Z',
+          commitOid: 'sha_old_before_rebase',
+        },
+      ],
+    })
+    fetchPullRequestMock.mockResolvedValueOnce(pr)
+    const store = useReviewStore()
+    await store.loadPRByRepo('acme', 'stroll', 99)
+
+    // Even though all commits in pr.commits have newer committedDate after rebase,
+    // review.commitOid identifies the pre-rebase reviewed SHA.
+    expect(store.lastReviewedCommitOid).toBe('sha_old_before_rebase')
+
+    const prFile = pr.files[0]!
+    fetchCompareDiffFilesMock.mockResolvedValueOnce([
+      {
+        ...prFile,
+        additions: 2,
+        deletions: 0,
+        patch: `${prFile.patch}\n@@ -90,1 +90,2 @@\n upstream\n+mainNoise`,
+      },
+      {
+        path: 'src/upstream-only.ts',
+        status: 'modified',
+        language: 'typescript',
+        additions: 4,
+        deletions: 1,
+        patch: '@@ -1,1 +1,4 @@\n+upstream change',
+        baseContent: null,
+        headContent: null,
+      },
+    ])
+
+    await store.setCommitFilter('since-last-review')
+    expect(store.tourSteps.map((s) => s.file.path)).toEqual([prFile.path])
+    expect(store.sinceLastReviewDeltaFiles[prFile.path]?.patch).not.toContain('mainNoise')
+    expect(store.sinceLastReviewDeltaFiles['src/upstream-only.ts']).toBeUndefined()
+  })
+
   it('clears recordedLastReviewedSha when clearAllCachedReviewData is called', async () => {
     const store = useReviewStore()
     await store.loadMockPR()

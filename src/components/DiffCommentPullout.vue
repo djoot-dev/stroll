@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import {
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   CornerDownRight,
   FileCode,
   Loader2,
@@ -341,11 +343,47 @@ async function handleToggleResolve(threadId: string) {
   actionError.value = null
   try {
     await review.toggleThreadResolved(threadId)
+    if (expandedResolvedThreadIds.value.has(threadId)) {
+      const next = new Set(expandedResolvedThreadIds.value)
+      next.delete(threadId)
+      expandedResolvedThreadIds.value = next
+    }
   } catch (err) {
     actionError.value = err instanceof Error ? err.message : 'Failed to update thread state'
   } finally {
     togglingThreadId.value = null
   }
+}
+
+const expandedResolvedThreadIds = ref<Set<string>>(new Set())
+
+watch(
+  [() => review.pr?.headRefOid, () => review.commitFilter],
+  () => {
+    expandedResolvedThreadIds.value = new Set()
+  },
+)
+
+function isPulloutThreadCollapsed(thread: ReviewThread): boolean {
+  return thread.isResolved && !expandedResolvedThreadIds.value.has(thread.id)
+}
+
+function togglePulloutThreadCollapsed(threadId: string): void {
+  const next = new Set(expandedResolvedThreadIds.value)
+  if (next.has(threadId)) {
+    next.delete(threadId)
+  } else {
+    next.add(threadId)
+  }
+  expandedResolvedThreadIds.value = next
+}
+
+function threadCollapsedPreview(thread: ReviewThread): string {
+  const first = thread.comments[0]
+  if (!first) return ''
+  const plain = first.body.replace(/```[\s\S]*?```/g, '[code]').replace(/\s+/g, ' ').trim()
+  const snippet = plain.length > 64 ? `${plain.slice(0, 64)}…` : plain
+  return `@${first.author.login}: ${snippet}`
 }
 
 function handleKeyDown(e: KeyboardEvent) {
@@ -669,6 +707,18 @@ const panelStyle = computed(() => {
                   <div class="flex items-center justify-between gap-2 text-[11px]">
                     <div class="flex min-w-0 items-center gap-1.5">
                       <button
+                        v-if="item.thread.isResolved"
+                        type="button"
+                        data-testid="pullout-thread-collapse-toggle"
+                        class="inline-flex shrink-0 items-center justify-center rounded p-0.5 text-ink-muted transition-colors hover:bg-canvas-elevated hover:text-ink"
+                        :title="isPulloutThreadCollapsed(item.thread) ? 'Expand resolved thread' : 'Collapse resolved thread'"
+                        :aria-expanded="!isPulloutThreadCollapsed(item.thread)"
+                        @click="togglePulloutThreadCollapsed(item.thread.id)"
+                      >
+                        <ChevronRight v-if="isPulloutThreadCollapsed(item.thread)" class="h-3 w-3" />
+                        <ChevronDown v-else class="h-3 w-3" />
+                      </button>
+                      <button
                         v-if="item.canJump"
                         type="button"
                         data-testid="pullout-jump-btn"
@@ -723,7 +773,21 @@ const panelStyle = computed(() => {
                     </button>
                   </div>
 
-                  <div class="mt-2 divide-y divide-border-muted">
+                  <button
+                    v-if="isPulloutThreadCollapsed(item.thread)"
+                    type="button"
+                    data-testid="pullout-thread-collapsed-preview"
+                    class="mt-1.5 block w-full truncate text-left text-[11px] text-ink-muted hover:text-ink"
+                    @click="togglePulloutThreadCollapsed(item.thread.id)"
+                  >
+                    {{ threadCollapsedPreview(item.thread) }}
+                  </button>
+
+                  <div
+                    v-else
+                    data-testid="pullout-thread-body"
+                    class="mt-2 divide-y divide-border-muted"
+                  >
                     <div
                       v-for="comment in item.thread.comments"
                       :key="comment.id"
@@ -862,6 +926,18 @@ const panelStyle = computed(() => {
             <div class="flex items-center justify-between gap-2 text-[11px]">
               <div class="flex min-w-0 items-center gap-1.5">
                 <button
+                  v-if="item.thread.isResolved"
+                  type="button"
+                  data-testid="pullout-thread-collapse-toggle"
+                  class="inline-flex shrink-0 items-center justify-center rounded p-0.5 text-ink-muted transition-colors hover:bg-canvas-elevated hover:text-ink"
+                  :title="isPulloutThreadCollapsed(item.thread) ? 'Expand resolved thread' : 'Collapse resolved thread'"
+                  :aria-expanded="!isPulloutThreadCollapsed(item.thread)"
+                  @click="togglePulloutThreadCollapsed(item.thread.id)"
+                >
+                  <ChevronRight v-if="isPulloutThreadCollapsed(item.thread)" class="h-3 w-3" />
+                  <ChevronDown v-else class="h-3 w-3" />
+                </button>
+                <button
                   v-if="item.canJump"
                   type="button"
                   data-testid="pullout-jump-btn"
@@ -916,7 +992,21 @@ const panelStyle = computed(() => {
               </button>
             </div>
 
-            <div class="mt-2 divide-y divide-border-muted">
+            <button
+              v-if="isPulloutThreadCollapsed(item.thread)"
+              type="button"
+              data-testid="pullout-thread-collapsed-preview"
+              class="mt-1.5 block w-full truncate text-left text-[11px] text-ink-muted hover:text-ink"
+              @click="togglePulloutThreadCollapsed(item.thread.id)"
+            >
+              {{ threadCollapsedPreview(item.thread) }}
+            </button>
+
+            <div
+              v-else
+              data-testid="pullout-thread-body"
+              class="mt-2 divide-y divide-border-muted"
+            >
               <div
                 v-for="comment in item.thread.comments"
                 :key="comment.id"

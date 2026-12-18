@@ -46,6 +46,10 @@ import {
 } from '@/services/github'
 import type { PRHeadPulse, ReviewerCandidate } from '@/services/github'
 import { inferPRStack, type InferredPRStack, type PRStackCandidate } from '@/services/prStack'
+import {
+  computeRebaseAwareDeltaFiles,
+  findLatestSubmittedReview,
+} from '@/services/rebaseDelta'
 import { applySuggestionToContent, hasRepoWriteAccess } from '@/services/suggestions'
 import {
   baselineFromPR,
@@ -190,6 +194,11 @@ export const useReviewStore = defineStore('review', () => {
   const isLoadingCommitFilter = ref(false)
   const recordedLastReviewedSha = ref<string | null>(null)
   const sinceLastReviewPaths = ref<Set<string> | null>(null)
+  const sinceLastReviewDeltaFiles = ref<Record<string, PRFile>>({})
+  const sinceLastReviewDeltaLoaded = ref(false)
+  const sinceLastReviewDeltaLoading = ref(false)
+  const sinceLastReviewDeltaError = ref<string | null>(null)
+  let sinceLastReviewDeltaKey: string | null = null
   const pinnedPaths = ref<Set<string>>(new Set())
   const hiddenPaths = ref<Set<string>>(new Set())
   const customOrderPaths = ref<string[]>([])
@@ -228,15 +237,21 @@ export const useReviewStore = defineStore('review', () => {
     return repoPaths.value[`${pr.value.owner}/${pr.value.repo}`] ?? null
   })
 
-  const commitBasedFallbackOid = computed<string | null>(() => {
-    if (!pr.value || pr.value.commits.length < 2) return null
+  const latestSubmittedReview = computed(() => {
+    if (!pr.value) return null
     const auth = useAuthStore()
-    const viewerLogin = auth.viewer?.login
-    if (!viewerLogin) return null
-    const submittedReviews = pr.value.reviews
-      .filter((r) => r.author.login === viewerLogin && r.state !== 'PENDING' && r.submittedAt)
-      .sort((a, b) => (b.submittedAt ?? '').localeCompare(a.submittedAt ?? ''))
-    const latestReviewAt = submittedReviews[0]?.submittedAt
+    return findLatestSubmittedReview(pr.value.reviews, auth.viewer?.login)
+  })
+
+  const commitBasedFallbackOid = computed<string | null>(() => {
+    if (!pr.value) return null
+    const review = latestSubmittedReview.value
+    if (!review) return null
+    if (review.commitOid && review.commitOid !== pr.value.headRefOid) {
+      return review.commitOid
+    }
+    if (pr.value.commits.length < 2) return null
+    const latestReviewAt = review.submittedAt
     if (!latestReviewAt) return null
 
     let lastCommitBeforeReview: string | null = null
@@ -264,6 +279,10 @@ export const useReviewStore = defineStore('review', () => {
   async function recordLastReviewedSha(sha: string): Promise<void> {
     recordedLastReviewedSha.value = sha
     sinceLastReviewPaths.value = null
+    sinceLastReviewDeltaFiles.value = {}
+    sinceLastReviewDeltaLoaded.value = false
+    sinceLastReviewDeltaError.value = null
+    sinceLastReviewDeltaKey = null
     if (prKey.value) {
       await saveLastReviewedSha(prKey.value, sha)
     }
@@ -1573,6 +1592,74 @@ export const useReviewStore = defineStore('review', () => {
     }
   }
 
+  function resetSinceLastReviewDeltaIfStale(): void {
+    const baseOid = lastReviewedCommitOid.value
+    const headOid = pr.value?.headRefOid ?? null
+    const nextKey = baseOid && headOid ? `${baseOid}..${headOid}` : null
+    if (nextKey === sinceLastReviewDeltaKey) return
+    sinceLastReviewDeltaKey = nextKey
+    sinceLastReviewDeltaFiles.value = {}
+    sinceLastReviewDeltaLoaded.value = false
+    sinceLastReviewDeltaLoading.value = false
+    sinceLastReviewDeltaError.value = null
+  }
+
+  function applySinceLastReviewDeltaFiles(deltaFiles: PRFile[], key: string | null): void {
+    const byPath: Record<string, PRFile> = {}
+    for (const f of deltaFiles) {
+      byPath[f.path] = f
+    }
+    sinceLastReviewDeltaKey = key
+    sinceLastReviewDeltaFiles.value = byPath
+    sinceLastReviewDeltaLoaded.value = true
+    sinceLastReviewDeltaError.value = null
+    sinceLastReviewPaths.value = new Set(deltaFiles.map((f) => f.path))
+  }
+
+  /**
+   * Computes and caches the rebase-aware material delta since the reviewer's
+   * last submitted review (or recorded reviewed SHA), filtering out upstream
+   * merge/rebase noise.
+   */
+  async function ensureSinceLastReviewDelta(): Promise<void> {
+    if (!pr.value) return
+    const baseOid = lastReviewedCommitOid.value
+    if (!baseOid) {
+      resetSinceLastReviewDeltaIfStale()
+      return
+    }
+    resetSinceLastReviewDeltaIfStale()
+    if (sinceLastReviewDeltaLoaded.value || sinceLastReviewDeltaLoading.value) return
+
+    const key = `${baseOid}..${pr.value.headRefOid}`
+    if (pr.value.isMock) {
+      const files = pr.value.files.slice(-2)
+      applySinceLastReviewDeltaFiles(files, key)
+      return
+    }
+
+    const auth = useAuthStore()
+    if (!auth.pat) return
+
+    const { owner, repo, headRefOid } = pr.value
+    const prFiles = pr.value.files
+    sinceLastReviewDeltaLoading.value = true
+    try {
+      const compareFiles = await fetchCompareDiffFiles(auth.pat, owner, repo, baseOid, headRefOid)
+      if (sinceLastReviewDeltaKey !== key) return
+      const deltaFiles = computeRebaseAwareDeltaFiles(compareFiles, prFiles)
+      applySinceLastReviewDeltaFiles(deltaFiles, key)
+    } catch (err) {
+      if (sinceLastReviewDeltaKey !== key) return
+      sinceLastReviewDeltaError.value =
+        err instanceof Error ? err.message : 'Failed to compute delta since last review'
+    } finally {
+      if (sinceLastReviewDeltaKey === key) {
+        sinceLastReviewDeltaLoading.value = false
+      }
+    }
+  }
+
   async function setCommitFilter(mode: string): Promise<void> {
     if (!pr.value) return
     commitFilter.value = mode
@@ -1585,7 +1672,12 @@ export const useReviewStore = defineStore('review', () => {
       if (mode === 'since-last-review') {
         const files = pr.value.files.slice(-2)
         filteredFiles.value = files
-        sinceLastReviewPaths.value = new Set(files.map((f) => f.path))
+        applySinceLastReviewDeltaFiles(
+          files,
+          lastReviewedCommitOid.value
+            ? `${lastReviewedCommitOid.value}..${pr.value.headRefOid}`
+            : null,
+        )
       } else {
         const idx = pr.value.commits.findIndex((c) => c.oid === mode)
         if (idx >= 0) {
@@ -1618,9 +1710,10 @@ export const useReviewStore = defineStore('review', () => {
           commitFilter.value = 'all'
           return
         }
-        const files = await fetchCompareDiffFiles(auth.pat, owner, repo, baseOid, headRefOid)
-        filteredFiles.value = files
-        sinceLastReviewPaths.value = new Set(files.map((f) => f.path))
+        const compareFiles = await fetchCompareDiffFiles(auth.pat, owner, repo, baseOid, headRefOid)
+        const deltaFiles = computeRebaseAwareDeltaFiles(compareFiles, pr.value.files)
+        filteredFiles.value = deltaFiles
+        applySinceLastReviewDeltaFiles(deltaFiles, `${baseOid}..${headRefOid}`)
       } else {
         filteredFiles.value = await fetchCommitDiffFiles(auth.pat, owner, repo, mode)
       }
@@ -2587,8 +2680,14 @@ export const useReviewStore = defineStore('review', () => {
     commitFilter,
     isLoadingCommitFilter,
     recordedLastReviewedSha,
+    latestSubmittedReview,
     lastReviewedCommitOid,
     sinceLastReviewPaths,
+    sinceLastReviewDeltaFiles,
+    sinceLastReviewDeltaLoaded,
+    sinceLastReviewDeltaLoading,
+    sinceLastReviewDeltaError,
+    ensureSinceLastReviewDelta,
     markHeadReviewed,
     pinnedPaths,
     hiddenPaths,

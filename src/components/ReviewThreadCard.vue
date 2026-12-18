@@ -71,9 +71,15 @@ const deletingCommentId = ref<string | null>(null)
 const error = ref<string | null>(null)
 const collapsed = ref(false)
 watch(
-  () => props.thread.isResolved || props.thread.isOutdated,
-  (next) => {
-    collapsed.value = next
+  [
+    () => props.thread.id,
+    () => props.thread.isResolved,
+    () => props.thread.isOutdated,
+    () => review.pr?.headRefOid,
+    () => review.commitFilter,
+  ],
+  ([, isResolved, isOutdated]) => {
+    collapsed.value = isResolved || isOutdated
   },
   { immediate: true },
 )

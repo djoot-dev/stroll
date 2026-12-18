@@ -384,4 +384,40 @@ describe('DiffCommentPullout', () => {
 
     app.unmount()
   })
+
+  it('keeps already-resolved threads collapsed by default and allows toggling them open', async () => {
+    const root: MockNode = { type: 'root', props: {}, children: [] }
+    const threads = [
+      makeThread({ id: 't-resolved', line: 30, isResolved: true }),
+      makeThread({ id: 't-open', line: 45, isResolved: false }),
+    ]
+
+    const app = createApp(ClientDiffCommentPullout, {
+      open: true,
+      filePath: 'src/foo.ts',
+      threads,
+      drafts: [],
+      isLineReachable: () => true,
+      isOverlay: false,
+      panelTop: 50,
+      panelHeight: 700,
+    })
+    app.provide(ssrContextKey, {})
+    app.mount(root)
+    await nextTick()
+
+    // Resolved thread renders collapsed preview instead of body; open thread renders body
+    expect(findAll(root, (n) => n.props['data-testid'] === 'pullout-thread-collapsed-preview')).toHaveLength(1)
+    expect(findAll(root, (n) => n.props['data-testid'] === 'pullout-thread-body')).toHaveLength(1)
+
+    // Clicking the collapse toggle expands the resolved thread
+    const toggleBtn = findAll(root, (n) => n.props['data-testid'] === 'pullout-thread-collapse-toggle')[0]!
+    ;(toggleBtn.props.onClick as () => void)()
+    await nextTick()
+
+    expect(findAll(root, (n) => n.props['data-testid'] === 'pullout-thread-collapsed-preview')).toHaveLength(0)
+    expect(findAll(root, (n) => n.props['data-testid'] === 'pullout-thread-body')).toHaveLength(2)
+
+    app.unmount()
+  })
 })
