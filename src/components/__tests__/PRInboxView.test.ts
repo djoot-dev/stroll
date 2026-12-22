@@ -248,6 +248,7 @@ describe('PRInboxView toolbar filter and sort dropdowns', () => {
         repo: 'stroll',
         number: 42,
         title: 'Small PR',
+        createdAt: '2026-11-20T09:00:00Z',
         updatedAt: '2026-11-24T12:00:00Z',
         additions: 10,
         deletions: 2,
@@ -257,6 +258,7 @@ describe('PRInboxView toolbar filter and sort dropdowns', () => {
         repo: 'other-repo',
         number: 17,
         title: 'Large PR',
+        createdAt: '2026-11-22T09:00:00Z',
         updatedAt: '2026-11-23T09:00:00Z',
         additions: 100,
         deletions: 25,
@@ -310,6 +312,31 @@ describe('PRInboxView toolbar filter and sort dropdowns', () => {
 
     expect(sortBtn.props['aria-expanded']).toBe(false)
     expect(collectText(sortBtn)).toContain('Largest Diff')
+
+    // Verify creation date sorting options exist and update the order + timestamp label
+    ;(sortBtn.props.onClick as () => void)()
+    await nextTick()
+    const sortListboxAgain = findNodes(
+      root,
+      (n) => n.props.role === 'listbox' && n.props['aria-label'] === 'Sort pull requests',
+    )[0]
+    const newestCreatedOpt = findNodes(
+      sortListboxAgain,
+      (n) => n.props.role === 'option' && collectText(n).includes('Newest Created'),
+    )[0]
+    const oldestCreatedOpt = findNodes(
+      sortListboxAgain,
+      (n) => n.props.role === 'option' && collectText(n).includes('Oldest Created'),
+    )[0]
+    expect(newestCreatedOpt).toBeDefined()
+    expect(oldestCreatedOpt).toBeDefined()
+
+    ;(newestCreatedOpt.props.onClick as () => void)()
+    await nextTick()
+    expect(collectText(sortBtn)).toContain('Newest Created')
+    expect(collectText(root)).toContain('created ')
+    const textNewest = collectText(root)
+    expect(textNewest.indexOf('Large PR')).toBeLessThan(textNewest.indexOf('Small PR'))
 
     const repoBtn = findNodes(
       root,

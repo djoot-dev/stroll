@@ -44,6 +44,7 @@ const SAMPLE_PRS: PRSummary[] = [
     number: 101,
     title: 'Add keychain storage for tokens',
     author: { login: 'alice', avatarUrl: '' },
+    createdAt: '2026-11-18T12:00:00Z',
     updatedAt: '2026-11-19T08:00:00Z',
     additions: 120,
     deletions: 30,
@@ -55,6 +56,7 @@ const SAMPLE_PRS: PRSummary[] = [
     number: 204,
     title: 'Fix button alignment in header',
     author: { login: 'bob', avatarUrl: '' },
+    createdAt: '2026-11-18T06:00:00Z',
     updatedAt: '2026-11-19T12:00:00Z',
     additions: 4,
     deletions: 2,
@@ -66,6 +68,7 @@ const SAMPLE_PRS: PRSummary[] = [
     number: 55,
     title: 'Upgrade Terraform providers',
     author: { login: 'charlie', avatarUrl: '' },
+    createdAt: '2026-11-18T09:00:00Z',
     updatedAt: '2026-11-19T10:00:00Z',
     additions: 500,
     deletions: 450,
@@ -116,7 +119,7 @@ describe('inbox filtering, sorting & notification diffing', () => {
     expect(result.map((p) => p.id)).toEqual(['pr-2'])
   })
 
-  it('sorts by recently updated, oldest updated, smallest diff, and largest diff', () => {
+  it('sorts by recently updated, oldest updated, newest created, oldest created, smallest diff, and largest diff', () => {
     expect(
       filterAndSortInboxPRs(SAMPLE_PRS, { query: '', repo: 'all', sort: 'updated-desc' }).map(
         (p) => p.id,
@@ -130,6 +133,18 @@ describe('inbox filtering, sorting & notification diffing', () => {
     ).toEqual(['pr-1', 'pr-3', 'pr-2'])
 
     expect(
+      filterAndSortInboxPRs(SAMPLE_PRS, { query: '', repo: 'all', sort: 'created-desc' }).map(
+        (p) => p.id,
+      ),
+    ).toEqual(['pr-1', 'pr-3', 'pr-2'])
+
+    expect(
+      filterAndSortInboxPRs(SAMPLE_PRS, { query: '', repo: 'all', sort: 'created-asc' }).map(
+        (p) => p.id,
+      ),
+    ).toEqual(['pr-2', 'pr-3', 'pr-1'])
+
+    expect(
       filterAndSortInboxPRs(SAMPLE_PRS, { query: '', repo: 'all', sort: 'diff-asc' }).map(
         (p) => p.id,
       ),
@@ -140,6 +155,29 @@ describe('inbox filtering, sorting & notification diffing', () => {
         (p) => p.id,
       ),
     ).toEqual(['pr-3', 'pr-1', 'pr-2'])
+  })
+
+  it('falls back to updatedAt when createdAt is missing during creation date sorting', () => {
+    const legacyPRs: PRSummary[] = [
+      makePR({
+        id: 'legacy-1',
+        number: 1,
+        createdAt: undefined,
+        updatedAt: '2026-11-18T10:00:00Z',
+      }),
+      makePR({
+        id: 'legacy-2',
+        number: 2,
+        createdAt: '2026-11-18T12:00:00Z',
+        updatedAt: '2026-11-19T12:00:00Z',
+      }),
+    ]
+
+    expect(
+      filterAndSortInboxPRs(legacyPRs, { query: '', repo: 'all', sort: 'created-asc' }).map(
+        (p) => p.id,
+      ),
+    ).toEqual(['legacy-1', 'legacy-2'])
   })
 
   it('diffs newly arrived PRs against a previous snapshot', () => {
@@ -155,6 +193,7 @@ describe('recent/pinned PRs & local progress formatting', () => {
     expect(summary.owner).toBe(MOCK_PR.owner)
     expect(summary.repo).toBe(MOCK_PR.repo)
     expect(summary.number).toBe(MOCK_PR.number)
+    expect(summary.createdAt).toBe(MOCK_PR.createdAt)
     expect(summary.changedFiles).toBe(MOCK_PR.files.length)
     expect(summary.additions).toBe(
       MOCK_PR.files.reduce((sum, f) => sum + f.additions, 0),

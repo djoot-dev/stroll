@@ -81,9 +81,15 @@ let pollTimer: number | null = null
 const sortOptions: ReadonlyArray<{ value: PRInboxSortOption; label: string }> = [
   { value: 'updated-desc', label: 'Recently Updated' },
   { value: 'updated-asc', label: 'Oldest Updated' },
+  { value: 'created-desc', label: 'Newest Created' },
+  { value: 'created-asc', label: 'Oldest Created' },
   { value: 'diff-asc', label: 'Smallest Diff' },
   { value: 'diff-desc', label: 'Largest Diff' },
 ]
+
+const isCreatedSort = computed(
+  () => sortBy.value === 'created-desc' || sortBy.value === 'created-asc',
+)
 
 const repoOptions = computed(() => [
   { value: 'all', label: 'All repos' },
@@ -997,7 +1003,20 @@ onBeforeUnmount(() => {
                     <span class="text-xs text-ink-faint">·</span>
                     <span class="max-w-40 truncate text-xs text-ink-muted">@{{ item.author.login }}</span>
                     <span class="text-xs text-ink-faint">·</span>
-                    <span class="whitespace-nowrap text-xs text-ink-faint">{{ formatRelativeTime(item.updatedAt) }}</span>
+                    <span
+                      class="whitespace-nowrap text-xs text-ink-faint"
+                      :title="
+                        isCreatedSort
+                          ? `Created ${new Date(item.createdAt ?? item.updatedAt).toLocaleString()}`
+                          : `Updated ${new Date(item.updatedAt).toLocaleString()}`
+                      "
+                    >
+                      {{
+                        isCreatedSort
+                          ? `created ${formatRelativeTime(item.createdAt ?? item.updatedAt)}`
+                          : formatRelativeTime(item.updatedAt)
+                      }}
+                    </span>
 
                     <!-- Draft pill -->
                     <span
