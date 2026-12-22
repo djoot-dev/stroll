@@ -3,10 +3,21 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Loader2, Sparkles } from '@lucide/vue'
 import type { ReviewerCandidate } from '@/services/github'
 
-const props = defineProps<{
-  search: (query: string) => Promise<ReviewerCandidate[]>
-  submitting?: boolean
-}>()
+const props = withDefaults(
+  defineProps<{
+    search: (query: string) => Promise<ReviewerCandidate[]>
+    submitting?: boolean
+    submitLabel?: string
+    submittingLabel?: string
+    emptyActionLabel?: string
+  }>(),
+  {
+    submitting: false,
+    submitLabel: 'Request',
+    submittingLabel: 'Requesting…',
+    emptyActionLabel: 'request',
+  },
+)
 
 const emit = defineEmits<{
   (e: 'submit', login: string): void
@@ -190,7 +201,7 @@ onBeforeUnmount(() => {
       class="inline-flex items-center gap-1 rounded-lg bg-terra px-2 py-1 text-[10.5px] font-semibold text-white hover:bg-terra-hover disabled:opacity-60"
     >
       <Loader2 v-if="submitting" class="h-3 w-3 animate-spin" />
-      <span>{{ submitting ? 'Requesting…' : 'Request' }}</span>
+      <span>{{ submitting ? submittingLabel : submitLabel }}</span>
     </button>
 
     <Teleport to="body">
@@ -253,7 +264,7 @@ onBeforeUnmount(() => {
           class="px-2 py-2 text-xs text-ink-faint"
         >
           {{ lookupFailed ? 'Lookup unavailable.' : 'No matching users.' }}
-          Press Enter to request
+          Press Enter to {{ emptyActionLabel }}
           <span class="font-medium text-ink-secondary">@{{ query.trim().replace(/^@/, '') }}</span>
         </div>
       </div>

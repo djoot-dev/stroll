@@ -15,6 +15,18 @@ export interface PulseBaseline {
   commentCount: number | null
   threadCount: number | null
   checkState?: string | null
+  assigneeLogins?: string[] | null
+}
+
+function normalizeLogins(logins: string[]): string[] {
+  return [...new Set(logins.map((l) => l.toLowerCase()))].sort()
+}
+
+function sameLogins(a: string[], b: string[]): boolean {
+  const na = normalizeLogins(a)
+  const nb = normalizeLogins(b)
+  if (na.length !== nb.length) return false
+  return na.every((login, i) => login === nb[i])
 }
 
 export type PulseChange = 'commits' | 'activity' | 'checks' | null
@@ -23,6 +35,7 @@ export function baselineFromPR(pr: {
   headRefOid: string
   updatedAt: string
   statusCheckRollup?: { state: string | null } | null
+  assignees?: Array<{ login: string }>
 }): PulseBaseline {
   return {
     headRefOid: pr.headRefOid,
@@ -30,6 +43,7 @@ export function baselineFromPR(pr: {
     commentCount: null,
     threadCount: null,
     checkState: pr.statusCheckRollup?.state ?? null,
+    assigneeLogins: pr.assignees ? normalizeLogins(pr.assignees.map((u) => u.login)) : null,
   }
 }
 
@@ -40,6 +54,7 @@ export function baselineFromPulse(pulse: PRHeadPulse): PulseBaseline {
     commentCount: pulse.commentCount,
     threadCount: pulse.threadCount,
     checkState: pulse.checkState ?? null,
+    assigneeLogins: pulse.assigneeLogins ? normalizeLogins(pulse.assigneeLogins) : null,
   }
 }
 
@@ -48,7 +63,11 @@ export function detectPulseChange(baseline: PulseBaseline, pulse: PRHeadPulse): 
   if (
     (baseline.commentCount !== null && pulse.commentCount > baseline.commentCount) ||
     (baseline.threadCount !== null && pulse.threadCount > baseline.threadCount) ||
-    Date.parse(pulse.updatedAt) > Date.parse(baseline.updatedAt)
+    Date.parse(pulse.updatedAt) > Date.parse(baseline.updatedAt) ||
+    (pulse.assigneeLogins !== undefined &&
+      baseline.assigneeLogins !== undefined &&
+      baseline.assigneeLogins !== null &&
+      !sameLogins(baseline.assigneeLogins, pulse.assigneeLogins))
   ) {
     return 'activity'
   }
@@ -69,5 +88,11 @@ export function completeBaseline(baseline: PulseBaseline, pulse: PRHeadPulse): P
     commentCount: baseline.commentCount ?? pulse.commentCount,
     threadCount: baseline.threadCount ?? pulse.threadCount,
     checkState: baseline.checkState !== undefined ? baseline.checkState : (pulse.checkState ?? null),
+    assigneeLogins:
+      baseline.assigneeLogins !== undefined && baseline.assigneeLogins !== null
+        ? baseline.assigneeLogins
+        : pulse.assigneeLogins
+          ? normalizeLogins(pulse.assigneeLogins)
+          : null,
   }
 }

@@ -18,7 +18,7 @@ export type LocalEditor = 'vscode' | 'cursor' | 'zed'
 
 export type RepoPermission = 'ADMIN' | 'MAINTAIN' | 'WRITE' | 'TRIAGE' | 'READ'
 
-export type PRFilterMode = 'review-requested' | 'authored' | 'involves'
+export type PRFilterMode = 'review-requested' | 'authored' | 'assigned' | 'involves'
 
 export type PRInboxSortOption = 'updated-desc' | 'updated-asc' | 'diff-asc' | 'diff-desc'
 
@@ -264,6 +264,7 @@ export interface PullRequestData {
   files: PRFile[]
   threads: ReviewThread[]
   requestedReviewers: PRRequestedReviewer[]
+  assignees?: GitHubUser[]
   reviews: PRReview[]
   issueComments: PRIssueComment[]
   statusCheckRollup: PRStatusCheckRollup | null
@@ -291,6 +292,7 @@ export interface PRSummary {
   baseRefName?: string
   headRefName: string
   isCrossRepository: boolean
+  assignees?: GitHubUser[]
 }
 
 export interface RecentPRItem {

@@ -42,4 +42,35 @@ describe('detectPulseChange', () => {
     expect(detectPulseChange(baseline, { ...pulse, checkState: 'PENDING' })).toBeNull()
     expect(detectPulseChange(baseline, { ...pulse, checkState: 'SUCCESS' })).toBe('checks')
   })
+
+  it('detects assignee additions, removals, and replacements independent of order or case', () => {
+    const baseline = baselineFromPR({
+      ...pr,
+      assignees: [{ login: 'Alice' }, { login: 'bob' }],
+    })
+    expect(
+      detectPulseChange(baseline, { ...pulse, assigneeLogins: ['bob', 'alice'] }),
+    ).toBeNull()
+    expect(
+      detectPulseChange(baseline, { ...pulse, assigneeLogins: ['alice', 'bob', 'carol'] }),
+    ).toBe('activity')
+    expect(
+      detectPulseChange(baseline, { ...pulse, assigneeLogins: ['alice'] }),
+    ).toBe('activity')
+    expect(
+      detectPulseChange(baseline, { ...pulse, assigneeLogins: ['alice', 'dave'] }),
+    ).toBe('activity')
+  })
+
+  it('fills in unknown assignee logins when completing baseline', () => {
+    const baseline = baselineFromPR(pr)
+    const completed = completeBaseline(baseline, { ...pulse, assigneeLogins: ['Bob', 'alice'] })
+    expect(completed.assigneeLogins).toEqual(['alice', 'bob'])
+    expect(
+      detectPulseChange(completed, { ...pulse, assigneeLogins: ['alice', 'bob'] }),
+    ).toBeNull()
+    expect(
+      detectPulseChange(completed, { ...pulse, assigneeLogins: ['alice'] }),
+    ).toBe('activity')
+  })
 })

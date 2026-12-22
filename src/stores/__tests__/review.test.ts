@@ -60,6 +60,14 @@ const removePullRequestReviewersMock = vi.fn<
     teamReviewers?: string[],
   ) => Promise<void>
 >(async () => undefined)
+const addPullRequestAssigneesMock = vi.fn(
+  async (_pat: string, _owner: string, _repo: string, _number: number, assignees: string[]) =>
+    assignees.map((login) => ({ login, avatarUrl: '' })),
+)
+const removePullRequestAssigneesMock = vi.fn(
+  async (_pat: string, _owner: string, _repo: string, _number: number, _assignees: string[]) =>
+    [] as Array<{ login: string; avatarUrl: string }>,
+)
 const fetchOpenRepoPRsForStackMock = vi.fn<
   (pat: string, owner: string, repo: string) => Promise<{ defaultBranch: string; prs: any[] }>
 >(async () => ({ defaultBranch: 'main', prs: [] }))
@@ -147,6 +155,20 @@ vi.mock('@/services/github', async (importOriginal) => {
       reviewers: string[],
       teamReviewers?: string[],
     ) => removePullRequestReviewersMock(pat, owner, repo, number, reviewers, teamReviewers),
+    addPullRequestAssignees: (
+      pat: string,
+      owner: string,
+      repo: string,
+      number: number,
+      assignees: string[],
+    ) => addPullRequestAssigneesMock(pat, owner, repo, number, assignees),
+    removePullRequestAssignees: (
+      pat: string,
+      owner: string,
+      repo: string,
+      number: number,
+      assignees: string[],
+    ) => removePullRequestAssigneesMock(pat, owner, repo, number, assignees),
     fetchOpenRepoPRsForStack: (pat: string, owner: string, repo: string) =>
       fetchOpenRepoPRsForStackMock(pat, owner, repo),
   }
@@ -1755,6 +1777,69 @@ describe('useReviewStore reviewers management', () => {
       ['core-team'],
     )
     expect(store.pr?.requestedReviewers).toEqual([])
+  })
+})
+
+describe('useReviewStore assignees management', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.stubGlobal('localStorage', createMemoryStorage())
+    addPullRequestAssigneesMock.mockClear()
+    removePullRequestAssigneesMock.mockClear()
+  })
+
+  it('adds and removes assignees in mock mode, including the PR author', async () => {
+    const store = useReviewStore()
+    await store.loadMockPR()
+    const candidates = await store.searchAssigneeCandidates('')
+    expect(candidates.some((c) => c.login === 'elena-rostova')).toBe(false)
+
+    await store.removeAssignee('elena-rostova')
+    expect(store.pr?.assignees?.some((u) => u.login === 'elena-rostova')).toBe(false)
+
+    await store.addAssignee('elena-rostova')
+    expect(store.pr?.assignees?.some((u) => u.login === 'elena-rostova')).toBe(true)
+  })
+
+  it('calls GitHub API when adding and removing assignees', async () => {
+    fetchPullRequestMock.mockResolvedValueOnce(
+      makePR({
+        owner: 'acme',
+        repo: 'stroll',
+        number: 15,
+        assignees: [{ login: 'alice', avatarUrl: '' }],
+      }),
+    )
+    addPullRequestAssigneesMock.mockResolvedValueOnce([
+      { login: 'alice', avatarUrl: '' },
+      { login: 'bob', avatarUrl: '' },
+    ])
+    removePullRequestAssigneesMock.mockResolvedValueOnce([{ login: 'bob', avatarUrl: '' }])
+
+    const auth = useAuthStore()
+    auth.pat = 'ghp_test_token'
+    const store = useReviewStore()
+    await store.loadPRByRepo('acme', 'stroll', 15)
+
+    await store.addAssignee('bob')
+    expect(addPullRequestAssigneesMock).toHaveBeenCalledWith(
+      'ghp_test_token',
+      'acme',
+      'stroll',
+      15,
+      ['bob'],
+    )
+    expect(store.pr?.assignees?.map((u) => u.login)).toEqual(['alice', 'bob'])
+
+    await store.removeAssignee('alice')
+    expect(removePullRequestAssigneesMock).toHaveBeenCalledWith(
+      'ghp_test_token',
+      'acme',
+      'stroll',
+      15,
+      ['alice'],
+    )
+    expect(store.pr?.assignees?.map((u) => u.login)).toEqual(['bob'])
   })
 })
 
