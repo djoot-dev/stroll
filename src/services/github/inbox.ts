@@ -45,6 +45,7 @@ export async function fetchViewerAndRequestedPRs(
             number
             title
             url
+            createdAt
             updatedAt
             additions
             deletions
@@ -99,6 +100,7 @@ export async function fetchViewerAndRequestedPRs(
         number: number
         title: string
         url: string
+        createdAt: string
         updatedAt: string
         additions: number
         deletions: number
@@ -140,6 +142,7 @@ export async function fetchViewerAndRequestedPRs(
       title: n.title,
       url: n.url,
       author: n.author ?? { login: 'ghost', avatarUrl: '' },
+      createdAt: n.createdAt,
       updatedAt: n.updatedAt,
       additions: n.additions,
       deletions: n.deletions,

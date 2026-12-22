@@ -20,7 +20,13 @@ export type RepoPermission = 'ADMIN' | 'MAINTAIN' | 'WRITE' | 'TRIAGE' | 'READ'
 
 export type PRFilterMode = 'review-requested' | 'authored' | 'assigned' | 'involves'
 
-export type PRInboxSortOption = 'updated-desc' | 'updated-asc' | 'diff-asc' | 'diff-desc'
+export type PRInboxSortOption =
+  | 'updated-desc'
+  | 'updated-asc'
+  | 'created-desc'
+  | 'created-asc'
+  | 'diff-asc'
+  | 'diff-desc'
 
 export type PRMergeableState = 'MERGEABLE' | 'CONFLICTING' | 'UNKNOWN'
 
@@ -281,6 +287,7 @@ export interface PRSummary {
   title: string
   url: string
   author: GitHubUser
+  createdAt?: string
   updatedAt: string
   additions: number
   deletions: number

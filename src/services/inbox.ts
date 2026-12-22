@@ -55,12 +55,18 @@ export function filterAndSortInboxPRs(
   return [...filtered].sort((a, b) => {
     const aTime = new Date(a.updatedAt).getTime()
     const bTime = new Date(b.updatedAt).getTime()
+    const aCreatedTime = new Date(a.createdAt ?? a.updatedAt).getTime()
+    const bCreatedTime = new Date(b.createdAt ?? b.updatedAt).getTime()
     const aDiff = a.additions + a.deletions
     const bDiff = b.additions + b.deletions
 
     switch (options.sort) {
       case 'updated-asc':
         return aTime - bTime
+      case 'created-desc':
+        return bCreatedTime - aCreatedTime || bTime - aTime
+      case 'created-asc':
+        return aCreatedTime - bCreatedTime || bTime - aTime
       case 'diff-asc':
         return aDiff - bDiff || bTime - aTime
       case 'diff-desc':
@@ -102,6 +108,7 @@ export function summarizePullRequest(data: PullRequestData): PRSummary {
     title: data.title,
     url: data.url,
     author: data.author,
+    createdAt: data.createdAt,
     updatedAt: data.updatedAt,
     additions,
     deletions,
