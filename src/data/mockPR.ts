@@ -478,6 +478,18 @@ const delayMs = computeBackoffMs(attempt, {
   headRefOid: 'e4f5a6b',
   isMock: true,
   pendingReviewId: null,
+  assignees: [
+    {
+      login: 'elena-rostova',
+      name: 'Elena Rostova',
+      avatarUrl: 'https://avatars.githubusercontent.com/u/1?v=4',
+    },
+    {
+      login: 'samira-okafor',
+      name: 'Samira Okafor',
+      avatarUrl: 'https://avatars.githubusercontent.com/u/4?v=4',
+    },
+  ],
   requestedReviewers: [
     {
       type: 'user',

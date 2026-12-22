@@ -11,6 +11,7 @@ import type {
 const PR_SEARCH_QUERIES: Record<PRFilterMode, string> = {
   'review-requested': 'is:pr is:open review-requested:@me sort:updated-desc',
   authored: 'is:pr is:open author:@me sort:updated-desc',
+  assigned: 'is:pr is:open assignee:@me sort:updated-desc',
   involves: 'is:pr is:open involves:@me sort:updated-desc',
 }
 
@@ -67,6 +68,13 @@ export async function fetchViewerAndRequestedPRs(
               login
               avatarUrl
             }
+            assignees(first: 10) {
+              nodes {
+                login
+                name
+                avatarUrl
+              }
+            }
             repository {
               name
               owner {
@@ -111,6 +119,7 @@ export async function fetchViewerAndRequestedPRs(
           }>
         } | null
         author: GitHubUser | null
+        assignees?: { nodes: Array<GitHubUser | null> } | null
         repository: { name: string; owner: { login: string } }
       } | null>
     }
@@ -142,6 +151,7 @@ export async function fetchViewerAndRequestedPRs(
       baseRefName: n.baseRefName,
       headRefName: n.headRefName,
       isCrossRepository: Boolean(n.isCrossRepository),
+      assignees: (n.assignees?.nodes ?? []).filter((u): u is GitHubUser => Boolean(u?.login)),
     }))
 
   return {

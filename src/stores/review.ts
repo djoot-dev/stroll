@@ -10,6 +10,7 @@ import {
 } from '@/data/mockPR'
 import {
   addPRComment,
+  addPullRequestAssignees,
   addPullRequestLabels,
   addFileReviewThread,
   addReviewThread,
@@ -29,6 +30,7 @@ import {
   mergePullRequest,
   mergeReviewerCandidates,
   parsePRUrl,
+  removePullRequestAssignees,
   removePullRequestLabel,
   removePullRequestReviewers,
   reopenPullRequest,
@@ -2497,6 +2499,85 @@ export const useReviewStore = defineStore('review', () => {
     syncCachedPR(pr.value)
   }
 
+  /**
+   * Assignee autocomplete lookup. Excludes users who are already assigned;
+   * allows assigning the PR author and falls back to mock candidates offline.
+   */
+  async function searchAssigneeCandidates(query: string): Promise<ReviewerCandidate[]> {
+    if (!pr.value) return []
+    const exclude = (pr.value.assignees ?? []).map((u) => u.login)
+    if (pr.value.isMock) {
+      return mergeReviewerCandidates([], MOCK_REVIEWER_CANDIDATES.assignable, { query, exclude })
+    }
+    const auth = useAuthStore()
+    if (!auth.pat) return []
+    const { owner, repo, number } = pr.value
+    return fetchReviewerCandidates(auth.pat, owner, repo, number, query, exclude)
+  }
+
+  async function addAssignee(login: string): Promise<void> {
+    const clean = login.trim().replace(/^@/, '')
+    if (!pr.value || !clean) return
+    if (pr.value.isMock) {
+      const current = pr.value.assignees ?? []
+      if (!current.some((u) => u.login.toLowerCase() === clean.toLowerCase())) {
+        const candidate = MOCK_REVIEWER_CANDIDATES.assignable.find(
+          (c) => c.login.toLowerCase() === clean.toLowerCase(),
+        )
+        const knownAvatar =
+          candidate?.avatarUrl ??
+          (pr.value.author.login.toLowerCase() === clean.toLowerCase()
+            ? pr.value.author.avatarUrl
+            : '')
+        pr.value = {
+          ...pr.value,
+          assignees: [
+            ...current,
+            { login: candidate?.login ?? clean, name: candidate?.name ?? null, avatarUrl: knownAvatar },
+          ],
+        }
+      }
+      return
+    }
+    const auth = useAuthStore()
+    if (!auth.pat) throw new Error('GitHub PAT is required to assign users.')
+    const { owner, repo, number } = pr.value
+    const assignees = await addPullRequestAssignees(auth.pat, owner, repo, number, [clean])
+    pr.value = { ...pr.value, assignees }
+    if (pulseBaseline) {
+      pulseBaseline = {
+        ...pulseBaseline,
+        assigneeLogins: [...new Set(assignees.map((u) => u.login.toLowerCase()))].sort(),
+      }
+    }
+    syncCachedPR(pr.value)
+  }
+
+  async function removeAssignee(login: string): Promise<void> {
+    if (!pr.value) return
+    if (pr.value.isMock) {
+      pr.value = {
+        ...pr.value,
+        assignees: (pr.value.assignees ?? []).filter(
+          (u) => u.login.toLowerCase() !== login.toLowerCase(),
+        ),
+      }
+      return
+    }
+    const auth = useAuthStore()
+    if (!auth.pat) throw new Error('GitHub PAT is required to unassign users.')
+    const { owner, repo, number } = pr.value
+    const assignees = await removePullRequestAssignees(auth.pat, owner, repo, number, [login])
+    pr.value = { ...pr.value, assignees }
+    if (pulseBaseline) {
+      pulseBaseline = {
+        ...pulseBaseline,
+        assigneeLogins: [...new Set(assignees.map((u) => u.login.toLowerCase()))].sort(),
+      }
+    }
+    syncCachedPR(pr.value)
+  }
+
   const STACK_CACHE_TTL_MS = 60_000
   const prStack = ref<InferredPRStack | null>(null)
   const isLoadingPRStack = ref(false)
@@ -2863,6 +2944,9 @@ export const useReviewStore = defineStore('review', () => {
     addReviewer,
     searchReviewerCandidates,
     removeReviewer,
+    addAssignee,
+    searchAssigneeCandidates,
+    removeAssignee,
     addLabels,
     loadRepoLabels,
     removeLabel,

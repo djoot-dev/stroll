@@ -18,6 +18,7 @@ import {
   RefreshCw,
   Tag,
   Upload,
+  UserCheck,
   Users,
   X,
 } from '@lucide/vue'
@@ -27,6 +28,7 @@ import MarkdownEditor from '@/components/MarkdownEditor.vue'
 import ReviewerPicker from '@/components/ReviewerPicker.vue'
 import SelectDropdown from '@/components/SelectDropdown.vue'
 import {
+  addPullRequestAssignees,
   addPullRequestLabels,
   createPullRequest,
   fetchRepoCreateContext,
@@ -111,9 +113,11 @@ const isCommitting = ref(false)
 // Tour preview accordion
 const filesPreviewOpen = ref(false)
 
-// Reviewers & Labels
+// Reviewers, Assignees & Labels
 const selectedReviewers = ref<string[]>([])
 const showReviewerPicker = ref(false)
+const selectedAssignees = ref<string[]>([])
+const showAssigneePicker = ref(false)
 const selectedLabels = ref<PRLabel[]>([])
 const showLabelPicker = ref(false)
 const cachedRepoLabels = ref<PRLabel[] | null>(null)
@@ -251,8 +255,10 @@ function resetModalState() {
   titleTouched.value = false
   bodyTouched.value = false
   selectedReviewers.value = []
+  selectedAssignees.value = []
   selectedLabels.value = []
   showReviewerPicker.value = false
+  showAssigneePicker.value = false
   showLabelPicker.value = false
   cachedRepoLabels.value = null
   commitMessage.value = ''
@@ -472,6 +478,45 @@ function handleRemoveReviewer(login: string) {
   selectedReviewers.value = selectedReviewers.value.filter((l) => l !== login)
 }
 
+async function searchAssignees(query: string): Promise<ReviewerCandidate[]> {
+  const exclude = [...selectedAssignees.value]
+
+  if (isDemoMode.value) {
+    const q = query.trim().toLowerCase()
+    const candidates = [
+      ...(auth.viewer
+        ? [{ login: auth.viewer.login, name: auth.viewer.name ?? null, avatarUrl: auth.viewer.avatarUrl, suggested: false }]
+        : []),
+      ...DEMO_REVIEWERS,
+    ]
+    return candidates.filter(
+      (r) =>
+        !exclude.includes(r.login) &&
+        (!q || r.login.toLowerCase().includes(q) || (r.name?.toLowerCase().includes(q) ?? false)),
+    )
+  }
+  if (!auth.pat || !parsedOwnerRepo.value) return []
+  return await fetchRepoReviewerCandidates(
+    auth.pat,
+    parsedOwnerRepo.value.owner,
+    parsedOwnerRepo.value.repo,
+    query,
+    exclude,
+  )
+}
+
+function handleAddAssignee(login: string) {
+  const clean = login.trim().replace(/^@/, '')
+  if (clean && !selectedAssignees.value.includes(clean)) {
+    selectedAssignees.value = [...selectedAssignees.value, clean]
+  }
+  showAssigneePicker.value = false
+}
+
+function handleRemoveAssignee(login: string) {
+  selectedAssignees.value = selectedAssignees.value.filter((l) => l !== login)
+}
+
 async function loadAvailableLabels(): Promise<PRLabel[]> {
   if (isDemoMode.value) return DEMO_LABELS
   if (cachedRepoLabels.value) return cachedRepoLabels.value
@@ -566,12 +611,21 @@ async function handleSubmit() {
       draft: isDraft.value,
     })
 
-    if (selectedReviewers.value.length > 0 || selectedLabels.value.length > 0) {
+    if (
+      selectedReviewers.value.length > 0 ||
+      selectedAssignees.value.length > 0 ||
+      selectedLabels.value.length > 0
+    ) {
       submitStage.value = 'Applying metadata…'
       const tasks: Promise<unknown>[] = []
       if (selectedReviewers.value.length > 0) {
         tasks.push(
           requestPullRequestReviewers(auth.pat, owner, repo, created.number, selectedReviewers.value),
+        )
+      }
+      if (selectedAssignees.value.length > 0) {
+        tasks.push(
+          addPullRequestAssignees(auth.pat, owner, repo, created.number, selectedAssignees.value),
         )
       }
       if (selectedLabels.value.length > 0) {
@@ -1044,7 +1098,7 @@ async function handleSubmit() {
                 </div>
               </div>
 
-              <!-- Right Rail: Reviewers, Labels, Draft -->
+              <!-- Right Rail: Reviewers, Assignees, Labels, Draft -->
               <div class="space-y-4">
                 <!-- Reviewers -->
                 <div class="space-y-2 rounded-xl border border-border bg-canvas-inset/50 p-3">
@@ -1091,6 +1145,57 @@ async function handleSubmit() {
                   </div>
                   <p v-else-if="!showReviewerPicker" class="text-[11px] text-ink-faint">
                     No reviewers selected
+                  </p>
+                </div>
+
+                <!-- Assignees -->
+                <div class="space-y-2 rounded-xl border border-border bg-canvas-inset/50 p-3">
+                  <div class="flex items-center justify-between">
+                    <span class="flex items-center gap-1.5 text-xs font-medium text-ink-secondary">
+                      <UserCheck class="h-3.5 w-3.5 text-ink-muted" />
+                      Assignees
+                    </span>
+                    <button
+                      type="button"
+                      class="inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-terra-text hover:bg-terra-soft/70"
+                      :disabled="isSubmitting"
+                      @click="showAssigneePicker = !showAssigneePicker"
+                    >
+                      <Plus class="h-3 w-3" />
+                      <span>Add</span>
+                    </button>
+                  </div>
+
+                  <ReviewerPicker
+                    v-if="showAssigneePicker"
+                    :search="searchAssignees"
+                    :submitting="isSubmitting"
+                    submit-label="Assign"
+                    submitting-label="Assigning…"
+                    empty-action-label="assign"
+                    @submit="handleAddAssignee"
+                    @cancel="showAssigneePicker = false"
+                  />
+
+                  <div v-if="selectedAssignees.length > 0" class="flex flex-wrap gap-1.5">
+                    <span
+                      v-for="login in selectedAssignees"
+                      :key="login"
+                      class="inline-flex items-center gap-1 rounded-full border border-border bg-canvas-subtle px-2 py-0.5 text-[11px] text-ink"
+                    >
+                      <span>@{{ login }}</span>
+                      <button
+                        type="button"
+                        class="text-ink-muted hover:text-ink"
+                        :aria-label="`Remove assignee ${login}`"
+                        @click="handleRemoveAssignee(login)"
+                      >
+                        <X class="h-3 w-3" />
+                      </button>
+                    </span>
+                  </div>
+                  <p v-else-if="!showAssigneePicker" class="text-[11px] text-ink-faint">
+                    No assignees selected
                   </p>
                 </div>
 

@@ -30,6 +30,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   Trash2,
+  UserCheck,
   Users,
   X,
   XCircle,
@@ -203,6 +204,9 @@ const isAddingLabel = ref(false)
 const isAddingReviewer = ref(false)
 const isRequestingReviewer = ref(false)
 const pendingReviewerLogin = ref<string | null>(null)
+const isAddingAssignee = ref(false)
+const isAssigningUser = ref(false)
+const pendingAssigneeLogin = ref<string | null>(null)
 
 function formatRelativeTime(iso: string | null | undefined): string {
   if (!iso) return ''
@@ -705,6 +709,8 @@ const isTogglingChecklist = ref(false)
 const descriptionError = ref<string | null>(null)
 const reviewerActionKey = ref<string | null>(null)
 const reviewerError = ref<string | null>(null)
+const assigneeActionLogin = ref<string | null>(null)
+const assigneeError = ref<string | null>(null)
 
 const checklistProgress = computed(() =>
   pr.value?.body ? parseChecklistProgress(pr.value.body) : { total: 0, completed: 0 },
@@ -732,6 +738,11 @@ watch(
     pendingReviewerLogin.value = null
     reviewerActionKey.value = null
     reviewerError.value = null
+    isAddingAssignee.value = false
+    isAssigningUser.value = false
+    pendingAssigneeLogin.value = null
+    assigneeActionLogin.value = null
+    assigneeError.value = null
   },
 )
 
@@ -960,6 +971,62 @@ async function handleRemoveReviewer(reviewer: ReviewerSummary) {
     reviewerError.value = err instanceof Error ? err.message : 'Failed to remove reviewer'
   } finally {
     reviewerActionKey.value = null
+  }
+}
+
+interface AssigneeSummary {
+  login: string
+  displayName: string
+  avatarUrl: string
+  isPending?: boolean
+}
+
+const assigneeSummaries = computed<AssigneeSummary[]>(() => {
+  if (!pr.value) return []
+  const items: AssigneeSummary[] = (pr.value.assignees ?? []).map((u) => ({
+    login: u.login,
+    displayName: u.name ? `${u.name} (@${u.login})` : `@${u.login}`,
+    avatarUrl: u.avatarUrl,
+  }))
+  const pendingLogin = pendingAssigneeLogin.value
+  if (pendingLogin && !items.some((u) => u.login.toLowerCase() === pendingLogin.toLowerCase())) {
+    items.push({
+      login: pendingLogin,
+      displayName: `@${pendingLogin}`,
+      avatarUrl: '',
+      isPending: true,
+    })
+  }
+  return items
+})
+
+async function handleAddAssignee(login: string) {
+  const clean = login.trim().replace(/^@/, '')
+  if (!clean || isAssigningUser.value) return
+  isAssigningUser.value = true
+  pendingAssigneeLogin.value = clean
+  assigneeError.value = null
+  try {
+    await review.addAssignee(clean)
+    isAddingAssignee.value = false
+  } catch (err) {
+    assigneeError.value = err instanceof Error ? err.message : 'Failed to assign user'
+  } finally {
+    isAssigningUser.value = false
+    pendingAssigneeLogin.value = null
+  }
+}
+
+async function handleRemoveAssignee(login: string) {
+  if (assigneeActionLogin.value) return
+  assigneeActionLogin.value = login
+  assigneeError.value = null
+  try {
+    await review.removeAssignee(login)
+  } catch (err) {
+    assigneeError.value = err instanceof Error ? err.message : 'Failed to remove assignee'
+  } finally {
+    assigneeActionLogin.value = null
   }
 }
 
@@ -1652,8 +1719,10 @@ async function handleRerequestReviewer(reviewer: ReviewerSummary) {
         </ul>
       </section>
 
-      <!-- Reviewers & Activity Card -->
-      <section class="stroll-card overflow-hidden rounded-2xl border border-border bg-canvas-subtle">
+      <!-- Reviewers & Assignees Column -->
+      <div class="flex flex-col gap-5">
+        <!-- Reviewers & Activity Card -->
+        <section class="stroll-card overflow-hidden rounded-2xl border border-border bg-canvas-subtle">
         <div class="flex flex-wrap items-center justify-between gap-3 border-b border-border-muted px-5 py-3.5">
           <div class="flex min-w-0 items-center gap-2">
             <Users class="h-4 w-4 shrink-0 text-ink-muted" />
@@ -1774,6 +1843,105 @@ async function handleRerequestReviewer(reviewer: ReviewerSummary) {
           {{ reviewerError }}
         </p>
       </section>
+
+        <!-- Assignees Card -->
+        <section class="stroll-card overflow-hidden rounded-2xl border border-border bg-canvas-subtle">
+          <div class="flex flex-wrap items-center justify-between gap-3 border-b border-border-muted px-5 py-3.5">
+            <div class="flex min-w-0 items-center gap-2">
+              <UserCheck class="h-4 w-4 shrink-0 text-ink-muted" />
+              <div class="min-w-0">
+                <h2 class="text-xs font-semibold uppercase tracking-wider text-ink-muted">
+                  Assignees
+                </h2>
+                <p class="text-xs font-medium text-ink">
+                  {{ assigneeSummaries.length }} assignee{{ assigneeSummaries.length === 1 ? '' : 's' }}
+                </p>
+              </div>
+            </div>
+
+            <ReviewerPicker
+              v-if="isAddingAssignee"
+              :search="review.searchAssigneeCandidates"
+              :submitting="isAssigningUser"
+              submit-label="Assign"
+              submitting-label="Assigning…"
+              empty-action-label="assign"
+              @submit="handleAddAssignee"
+              @cancel="isAddingAssignee = false"
+            />
+            <button
+              v-else
+              type="button"
+              class="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-border bg-canvas px-2 py-1 text-[11px] text-ink-secondary transition-colors hover:border-terra-border hover:text-terra-text"
+              @click="isAddingAssignee = true"
+            >
+              <Plus class="h-3 w-3" />
+              <span>Assign</span>
+            </button>
+          </div>
+
+          <div v-if="assigneeSummaries.length === 0" class="px-5 py-4 text-xs text-ink-faint">
+            No one assigned yet.
+          </div>
+
+          <ul v-else class="divide-y divide-border-muted">
+            <li
+              v-for="assignee in assigneeSummaries"
+              :key="assignee.login"
+              class="flex items-center justify-between gap-3 px-5 py-2.5 text-xs transition-opacity"
+              :class="{ 'opacity-65': assignee.isPending }"
+            >
+              <div class="flex min-w-0 items-center gap-2.5">
+                <img
+                  v-if="assignee.avatarUrl"
+                  :src="assignee.avatarUrl"
+                  :alt="assignee.login"
+                  class="h-5 w-5 shrink-0 rounded-full border border-border object-cover"
+                />
+                <span
+                  v-else
+                  class="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-border bg-canvas-elevated text-[10px] font-semibold text-ink-muted"
+                >
+                  {{ assignee.login.slice(0, 1).toUpperCase() }}
+                </span>
+                <span class="truncate font-medium text-ink">{{ assignee.displayName }}</span>
+              </div>
+
+              <div class="flex shrink-0 items-center gap-1.5">
+                <span
+                  v-if="assignee.isPending"
+                  class="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-border bg-canvas-elevated px-2 py-0.5 text-[10.5px] font-medium text-ink-muted"
+                >
+                  <Loader2 class="h-3 w-3 animate-spin" />
+                  <span>Assigning…</span>
+                </span>
+                <button
+                  v-else
+                  type="button"
+                  title="Remove assignee"
+                  :disabled="assigneeActionLogin === assignee.login"
+                  :aria-busy="assigneeActionLogin === assignee.login"
+                  class="rounded p-0.5 text-ink-faint transition-colors hover:bg-canvas-elevated hover:text-ink disabled:opacity-40"
+                  @click="handleRemoveAssignee(assignee.login)"
+                >
+                  <Loader2
+                    v-if="assigneeActionLogin === assignee.login"
+                    class="h-3 w-3 animate-spin"
+                  />
+                  <X v-else class="h-3 w-3" />
+                </button>
+              </div>
+            </li>
+          </ul>
+
+          <p
+            v-if="assigneeError"
+            class="border-t border-border-muted px-5 py-2.5 text-[11px] text-crimson-text"
+          >
+            {{ assigneeError }}
+          </p>
+        </section>
+      </div>
     </div>
 
     <!-- Commits List -->

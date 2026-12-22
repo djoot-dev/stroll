@@ -2,6 +2,7 @@ import { httpFetch } from '../http'
 import { encodeUtf8Base64, getGitHubEndpoints, graphql, restJsonRequest } from './client'
 import type {
   FileViewedState,
+  GitHubUser,
   PRLabel,
   PRMergeMethod,
   PRRequestedReviewer,
@@ -324,6 +325,50 @@ export async function removePullRequestReviewers(
     `/repos/${owner}/${repo}/pulls/${number}/requested_reviewers`,
     payload,
   )
+}
+
+export async function addPullRequestAssignees(
+  pat: string,
+  owner: string,
+  repo: string,
+  number: number,
+  assignees: string[],
+): Promise<GitHubUser[]> {
+  interface Resp {
+    assignees?: Array<{ login: string; avatar_url?: string }>
+  }
+  const data = await restJsonRequest<Resp>(
+    pat,
+    'POST',
+    `/repos/${owner}/${repo}/issues/${number}/assignees`,
+    { assignees },
+  )
+  return (data.assignees ?? []).map((u) => ({
+    login: u.login,
+    avatarUrl: u.avatar_url ?? '',
+  }))
+}
+
+export async function removePullRequestAssignees(
+  pat: string,
+  owner: string,
+  repo: string,
+  number: number,
+  assignees: string[],
+): Promise<GitHubUser[]> {
+  interface Resp {
+    assignees?: Array<{ login: string; avatar_url?: string }>
+  }
+  const data = await restJsonRequest<Resp>(
+    pat,
+    'DELETE',
+    `/repos/${owner}/${repo}/issues/${number}/assignees`,
+    { assignees },
+  )
+  return (data.assignees ?? []).map((u) => ({
+    login: u.login,
+    avatarUrl: u.avatar_url ?? '',
+  }))
 }
 
 export async function fetchRepoLabels(

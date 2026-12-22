@@ -640,6 +640,13 @@ export async function fetchPullRequest(
             login
             avatarUrl
           }
+          assignees(first: 20) {
+            nodes {
+              login
+              name
+              avatarUrl
+            }
+          }
           labels(first: 20) {
             nodes {
               name
@@ -885,6 +892,9 @@ export async function fetchPullRequest(
         baseRefOid: string
         headRefOid: string
         author: GitHubUser | null
+        assignees?: {
+          nodes: Array<GitHubUser | null>
+        } | null
         labels: {
           nodes: Array<PRLabel | null>
         }
@@ -1061,6 +1071,10 @@ export async function fetchPullRequest(
     .filter((l): l is PRLabel => Boolean(l && l.name))
     .map((l) => ({ name: l.name, color: l.color }))
 
+  const assignees: GitHubUser[] = (pr.assignees?.nodes ?? []).filter((u): u is GitHubUser =>
+    Boolean(u?.login),
+  )
+
   const requestedReviewers: PRRequestedReviewer[] = []
   for (const node of pr.reviewRequests?.nodes ?? []) {
     const reviewer = node?.requestedReviewer
@@ -1167,6 +1181,7 @@ export async function fetchPullRequest(
     files,
     threads,
     requestedReviewers,
+    assignees,
     reviews,
     issueComments,
     statusCheckRollup,
@@ -1284,6 +1299,7 @@ export interface PRHeadPulse {
   commentCount: number
   threadCount: number
   checkState?: string | null
+  assigneeLogins?: string[]
 }
 
 export async function fetchPRHeadPulse(
@@ -1300,6 +1316,9 @@ export async function fetchPRHeadPulse(
           updatedAt
           comments { totalCount }
           reviewThreads { totalCount }
+          assignees(first: 20) {
+            nodes { login }
+          }
           commits(last: 1) {
             nodes {
               commit {
@@ -1320,6 +1339,7 @@ export async function fetchPRHeadPulse(
         updatedAt: string
         comments: { totalCount: number }
         reviewThreads: { totalCount: number }
+        assignees?: { nodes?: Array<{ login: string } | null> } | null
         commits?: {
           nodes?: Array<{
             commit?: {
@@ -1333,11 +1353,15 @@ export async function fetchPRHeadPulse(
   const pr = resp.repository?.pullRequest
   if (!pr) return null
   const checkState = pr.commits?.nodes?.[0]?.commit?.statusCheckRollup?.state ?? null
+  const assigneeLogins = pr.assignees?.nodes
+    ?.filter((u): u is { login: string } => Boolean(u?.login))
+    .map((u) => u.login)
   return {
     headRefOid: pr.headRefOid,
     updatedAt: pr.updatedAt,
     commentCount: pr.comments.totalCount,
     threadCount: pr.reviewThreads.totalCount,
     checkState,
+    ...(assigneeLogins !== undefined ? { assigneeLogins } : {}),
   }
 }

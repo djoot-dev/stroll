@@ -33,6 +33,12 @@ export const PR_FILTER_OPTIONS: ReadonlyArray<{
     emptyMessage: 'No open pull requests authored by you.',
   },
   {
+    value: 'assigned',
+    label: 'Assigned to me',
+    heading: 'Assigned Pull Requests',
+    emptyMessage: 'No open pull requests assigned to you.',
+  },
+  {
     value: 'involves',
     label: 'All Involved',
     heading: 'All Involved Pull Requests',

@@ -1044,6 +1044,34 @@ onBeforeUnmount(() => {
                       <span>{{ item.totalCommentsCount }}</span>
                     </span>
 
+                    <!-- Assignees avatars -->
+                    <span
+                      v-if="item.assignees && item.assignees.length > 0"
+                      class="inline-flex items-center -space-x-1.5 pl-0.5"
+                      :title="`Assignees: ${item.assignees.map((u) => '@' + u.login).join(', ')}`"
+                    >
+                      <template v-for="assignee in item.assignees.slice(0, 3)" :key="assignee.login">
+                        <img
+                          v-if="assignee.avatarUrl"
+                          :src="assignee.avatarUrl"
+                          :alt="assignee.login"
+                          class="h-4 w-4 rounded-full border border-canvas-subtle bg-canvas-elevated object-cover"
+                        />
+                        <span
+                          v-else
+                          class="flex h-4 w-4 items-center justify-center rounded-full border border-canvas-subtle bg-canvas-elevated text-[9px] font-semibold text-ink-muted"
+                        >
+                          {{ assignee.login.slice(0, 1).toUpperCase() }}
+                        </span>
+                      </template>
+                      <span
+                        v-if="item.assignees.length > 3"
+                        class="flex h-4 min-w-4 items-center justify-center rounded-full border border-canvas-subtle bg-canvas-elevated px-1 text-[9px] font-semibold text-ink-muted"
+                      >
+                        +{{ item.assignees.length - 3 }}
+                      </span>
+                    </span>
+
                     <!-- Stack badge -->
                     <span
                       v-if="inboxStacks.get(prRefKey(item))"
